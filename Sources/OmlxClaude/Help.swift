@@ -73,18 +73,20 @@ enum LauncherIdentity {
         AUTO MODE
         This launch asserts `disableAutoMode`, so the session does not start in auto
         mode and `auto` is absent from the Shift+Tab cycle. Auto mode is Claude Code's
-        built-in starting mode on Pro, Max and Team plans: a classifier reviews each
-        action instead of you. That trade is calibrated for a hosted model doing the
-        acting — and replacing the acting model with a local one is the entire point of
-        this command, so the calibration no longer holds.
+        built-in starting mode on Pro, Max and Team plans (Claude Code 2.1.228 and later;
+        2.1.233 on native Windows): a classifier reviews each action instead of you. That
+        trade is calibrated for a hosted model doing the acting — and replacing the acting
+        model with a local one is the entire point of this command, so the calibration no
+        longer holds. This assertion is what turns it off: with Claude Code 2.1.300 the
+        same session without it starts in auto, local model or not.
 
         Passing --permission-mode auto is overridden by this, and you will be told when
         that happens rather than left to find out. To keep auto mode, set
         OMLX_ALLOW_AUTO_MODE=1; exactly 1, as with OMLX_ALLOW_REMOTE.
 
         Two limits worth stating plainly. Managed (MDM/policy) settings outrank
-        --settings, so a policy enabling auto mode wins and is only named here. And a
-        --settings of your own is parsed after ours, so this asserts auto mode off — it
+        --settings, so a policy that leaves auto mode on wins and is only named here. And
+        a --settings of your own is parsed after ours, so this asserts auto mode off — it
         does not guarantee it stays off (issue #10).
 
         THE LOOPBACK GATE

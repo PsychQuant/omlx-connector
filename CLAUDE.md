@@ -57,6 +57,18 @@ explicitly. `disableAutoMode` is the first, with `OMLX_ALLOW_AUTO_MODE=1` as its
 This category is the one to be most careful with, because unlike the other two it changes
 behaviour the operator did not ask about.
 
+**`disableAutoMode` is the operative reason auto mode is off, by observation, not by
+documentation.** #11's verify (BLOCK-1) argued from Claude Code's docs that auto mode was
+already unavailable — feature-flag fetching is off under
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, and oMLX model ids are not recognized — so the key
+would be inert, the #2716 shape again. Observed 2026-10-15 instead (Claude Code 2.1.300,
+oMLX 0.7.0, `Qwen3.8-27B-4bit`, non-essential traffic off, tmux): with `OMLX_ALLOW_AUTO_MODE=1`
+the session **starts in auto** — given `--permission-mode auto`, or `defaultMode: "auto"` in
+the user's settings — and `auto` is in the Shift+Tab cycle; without the opt-in it starts in
+manual and `auto` is absent. Neither documented path held in that version. Both are
+version-dependent claims about someone else's product, so re-observe rather than re-reason
+when Claude Code moves.
+
 Adding it required widening the payload: `settingsJSON` emitted `["env": …]` and nothing
 else, so a top-level settings key had nowhere to go. `LaunchSettings.settingsPayload` is
 now the assembly point, and `env` is one member of it.
@@ -542,9 +554,13 @@ every guard added to `main.swift` inherits it. Check those by hand.
 product of a path through `main.swift` is *text* — a notice, a refusal, an explanation — the
 text belongs in a testable type and `main.swift` keeps only the call. `managedConflictNotice`
 moved for this reason (#11): its previous form was an inline string that ended with a
-sentence about addresses, true only while every key it could name was an address or a
-credential, and adding `disableAutoMode` to the list made it false without anything going
-red. Message-shaped bugs are the ones this file's own history keeps producing — the mechanism
+sentence about addresses for any key it named. That sentence was already false before #11 —
+for the model-dependent keys, which are not addresses and for which this launch asserts
+nothing, and for the two credentials (#11 IS-1, IS-4) — and adding `disableAutoMode` made a
+third false case, again without anything going red. An earlier version of this paragraph
+said the sentence had been "true only while every key it could name was an address or a
+credential"; it never was, and the paragraph repeated the defect it describes.
+Message-shaped bugs are the ones this file's own history keeps producing — the mechanism
 harmless, the claim the defect — and they are exactly what a string-returning function can be
 made to fail on.
 

@@ -73,15 +73,17 @@ What the layer adds:
   `omlx-claude` re-asserts those keys through `--settings`, a CLI argument, which
   outranks the user, project and local settings files and applies to that launch only.
   Your own config is never modified. **One scope still beats it:** managed (MDM/policy)
-  settings outrank command-line arguments, so on a managed Mac a policy
-  `ANTHROPIC_BASE_URL` wins over everything here. Those files are read separately from
-  every other scope and such a key is named at launch — it cannot be overridden, so the
-  loopback check may have verified an address the session does not use.
+  settings outrank command-line arguments, and cannot be overridden. Those files are read
+  separately from every other scope: a policy `ANTHROPIC_BASE_URL` off this machine, a
+  policy turning on a cloud provider switch, or a policy file that cannot be read the way
+  Claude Code reads it makes the launch refuse, and other policy keys are named at launch.
 - **Auto mode off, because the premise changed.** Auto mode is Claude Code's built-in
-  starting mode on Pro, Max and Team plans, and in it a classifier reviews each action
-  instead of you — a trade calibrated for a hosted model doing the acting. Swapping in a
-  local model is what this command is *for*, so the launch asserts `disableAutoMode` and
-  the session starts in Manual, with `auto` absent from the Shift+Tab cycle. Pass
+  starting mode on Pro, Max and Team plans (Claude Code 2.1.228 and later; 2.1.233 on native
+  Windows), and in it a classifier reviews each action instead of you — a trade calibrated
+  for a hosted model doing the acting. Swapping in a local model is what this command is
+  *for*, so the launch asserts `disableAutoMode` and the session starts in Manual, with
+  `auto` absent from the Shift+Tab cycle. That assertion is what does it: observed with
+  Claude Code 2.1.300 and oMLX 0.7.0, the same session without it starts in auto. Pass
   `--permission-mode auto` and you are told it was overridden rather than left to find
   out. `OMLX_ALLOW_AUTO_MODE=1` — exactly `1` — keeps auto mode. Note the claim's size:
   the launch *asserts* auto mode off. Managed policy outranks `--settings`, and a
