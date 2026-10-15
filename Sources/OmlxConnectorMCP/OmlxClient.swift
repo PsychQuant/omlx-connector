@@ -20,9 +20,20 @@ enum OmlxConfig {
         guard let url = URL(string: raw), let host = url.host else {
             throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw)")
         }
-        let allowRemote = LoopbackPolicy.allowsRemote(environment: environment)
-        if !isLoopback(host) && !allowRemote {
-            throw OmlxError.nonLoopbackRefused(host: host)
+        // Three verdicts, as the launcher reads them. The opt-in covers `.remote` only: an
+        // ambiguous spelling is not a machine the operator can vouch for, since the address
+        // checked and the address reached are decided by different parsers. Asking only
+        // isLoopback let `OMLX_ALLOW_REMOTE=1` wave such an address through, and advised it.
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        switch LoopbackPolicy.classify(bare) {
+        case .loopback:
+            break
+        case .remote:
+            guard LoopbackPolicy.allowsRemote(environment: environment) else {
+                throw OmlxError.nonLoopbackRefused(host: host)
+            }
+        case .nonCanonical:
+            throw OmlxError.ambiguousAddress(host: bare)
         }
         return url
     }
@@ -56,6 +67,7 @@ enum OmlxConfig {
 enum OmlxError: LocalizedError {
     case invalidConfiguration(String)
     case nonLoopbackRefused(host: String)
+    case ambiguousAddress(host: String)
     case serverUnreachable(baseURL: String)
     case httpError(status: Int, message: String)
     case emptyResponse
@@ -70,6 +82,13 @@ enum OmlxError: LocalizedError {
                 Refusing to send content to non-loopback host '\(host)'. This server exists so \
                 that content stays on this machine. If '\(host)' is a machine you own and you \
                 intend to send content there, set OMLX_ALLOW_REMOTE=1.
+                """
+        case .ambiguousAddress(let host):
+            return """
+                Refusing '\(host)': it is not written in canonical form, so this server and the \
+                system resolver could read it as different machines (0127.0.0.1, for one, is \
+                87.0.0.1 to the resolver). Spell the address canonically, such as 127.0.0.1. \
+                OMLX_ALLOW_REMOTE does not apply: it vouches for one machine, and this names two.
                 """
         case .serverUnreachable(let baseURL):
             return """

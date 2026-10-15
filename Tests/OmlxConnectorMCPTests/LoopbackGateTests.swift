@@ -39,6 +39,31 @@ final class LoopbackPolicyTests: XCTestCase {
         XCTAssertFalse(LoopbackPolicy.allowsRemote(environment: [:]))
     }
 
+    func testMCPRefusesAnAmbiguousSpellingEvenWithTheOptIn() {
+        // Round 7: the MCP side asked only isLoopback, so with OMLX_ALLOW_REMOTE=1 an address
+        // two parsers read differently (octal 0127.0.0.1 is 87.0.0.1 to the resolver) passed,
+        // and the refusal without the opt-in advised setting it — the round-4 bypass the
+        // launcher already closed. The opt-in means "this other machine is mine", which an
+        // address that names two machines cannot be.
+        let env = ["OMLX_BASE_URL": "http://0127.0.0.1:8000", "OMLX_ALLOW_REMOTE": "1"]
+        XCTAssertThrowsError(try OmlxConfig.resolveBaseURL(environment: env)) { error in
+            guard case OmlxError.ambiguousAddress(let host) = error else {
+                return XCTFail("expected ambiguousAddress, got \(error)")
+            }
+            XCTAssertEqual(host, "0127.0.0.1")
+            XCTAssertFalse((error.localizedDescription).contains("OMLX_ALLOW_REMOTE=1"),
+                           "the opt-in must not be offered for an ambiguous address")
+        }
+        XCTAssertThrowsError(try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": "http://0127.0.0.1:8000"]))
+    }
+
+    func testMCPRemoteStillOpensWithTheOptIn() throws {
+        // So the refusal above cannot pass by refusing everything.
+        let url = try OmlxConfig.resolveBaseURL(
+            environment: ["OMLX_BASE_URL": "http://gateway.corp:8000", "OMLX_ALLOW_REMOTE": "1"])
+        XCTAssertEqual(url.host, "gateway.corp")
+    }
+
     func testMCPServerStillUsesTheSamePolicy() {
         // The MCP side keeps its existing surface; it now forwards to Core rather than
         // carrying a second implementation. OmlxConnectorTests covers its behavior
