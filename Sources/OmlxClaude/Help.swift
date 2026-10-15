@@ -103,7 +103,11 @@ enum LauncherIdentity {
         cannot override. It refuses to launch when policy sets ANTHROPIC_BASE_URL off
         this machine, turns on a cloud provider switch (CLAUDE_CODE_USE_BEDROCK and its
         siblings, which this launch otherwise asserts off), or cannot be read the way
-        Claude Code reads it. Other keys policy sets are named at launch.
+        Claude Code reads it. Other keys policy sets are named at launch. Read here:
+        managed-settings.json, managed-settings.d/*.json and the com.anthropic.claudecode
+        MDM profile. Not readable here: server-managed settings from the claude.ai
+        console — Claude Code's documentation says it skips them when ANTHROPIC_BASE_URL
+        points somewhere other than Anthropic's API, as this launch's does.
 
         IF YOU PASS YOUR OWN --settings
         Claude Code reads only the LAST one and discards the rest — it does not merge

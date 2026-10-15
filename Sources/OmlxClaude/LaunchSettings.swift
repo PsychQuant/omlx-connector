@@ -772,12 +772,9 @@ enum LaunchSettings {
     /// override successfully) from a managed one (which overrides us). Adding the key to
     /// `reportableKeys` would then have warned every ordinary user about something that
     /// works fine.
-    static func managedScopePaths() -> [URL] {
-        [
-            URL(fileURLWithPath: "/Library/Application Support/ClaudeCode/managed-settings.json"),
-            URL(fileURLWithPath: "/etc/claude-code/managed-settings.json"),
-        ]
-    }
+    ///
+    /// The paths themselves, and how the files combine with the MDM profile, live in
+    /// `ManagedSources.swift`.
 
     /// Keys a managed policy sets that we cannot override — **including the ones we
     /// normally win**, which is the whole point of reading this scope separately.
@@ -906,20 +903,6 @@ enum LaunchSettings {
             return duplicateKeys(inJSON: text)
         }
         return Array(Set(repeated.filter(endpointKeys.contains))).sorted()
-    }
-
-    /// Reads the managed scope alone, without merging it into anything.
-    ///
-    /// A missing or unreadable file is not an error: these paths are root-owned and absent
-    /// on an unmanaged Mac, which is the common case.
-    static func loadManagedSettings(paths: [URL] = managedScopePaths()) -> [String: Any] {
-        for path in paths {
-            guard let data = try? Data(contentsOf: path),
-                let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { continue }
-            return parsed
-        }
-        return [:]
     }
 
     /// Merged `env` blocks from every scope, later scopes winning.

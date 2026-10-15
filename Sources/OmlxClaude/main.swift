@@ -166,6 +166,7 @@ let managedSettings = LaunchSettings.loadManagedSettings()
 // file it cannot parse, and Claude Code's parser accepts inputs this one rejects; judging the
 // rest would vouch for a policy whose base URL was never seen.
 let managedUnparseable = LaunchSettings.unparseableSettingsFiles(paths: LaunchSettings.managedScopePaths())
+    + LaunchSettings.unreadableManagedPreferences()
 if !managedUnparseable.isEmpty {
     fail(LaunchError.managedSettingsUncheckable(reason: """
         \(managedUnparseable.joined(separator: ", ")) could not be parsed here, though Claude \
