@@ -109,6 +109,34 @@ enum LaunchSettings {
         return true
     }
 
+    /// Keys whose value decides where a session goes. A repeat of one of these is read
+    /// differently by JSONSerialization (first wins) and Claude Code (last wins); a repeat of
+    /// anything else cannot move the endpoint.
+    static let endpointKeys: Set<String> = Set(["env", "ANTHROPIC_BASE_URL"] + providerSwitches)
+
+    /// Settings files that exist, hold something, and that this command cannot parse into an
+    /// object.
+    ///
+    /// The loaders skip such a file, and the verdicts then judge the others as if it were not
+    /// there. But "this command cannot parse it" is not "Claude Code cannot": measured
+    /// 2026-10-15, a lone surrogate escape anywhere in the file, nesting past ~512 levels, or a
+    /// number such as `1e400` makes JSONSerialization reject a file that JSON.parse reads —
+    /// remote ANTHROPIC_BASE_URL and all. Empty and blank files are left out: neither parser
+    /// gets anything from them.
+    static func unparseableSettingsFiles(paths: [URL]) -> [String] {
+        paths.compactMap { path in
+            // Absent or unreadable: Claude Code runs as the same user and cannot read it either.
+            guard let data = try? Data(contentsOf: path) else { return nil }
+            if let text = String(data: data, encoding: .utf8),
+                text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                return nil
+            }
+            let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return parsed == nil ? path.path : nil
+        }
+    }
+
     /// Provider switches a managed policy turns on. Managed settings outrank ours, so the
     /// `"0"` this launch asserts loses to them.
     static func managedProviderSwitchesOn(managedSettings: [String: Any]) -> [String] {
@@ -456,11 +484,16 @@ enum LaunchSettings {
         /// The environment oMLX hands on. It overwrites `ANTHROPIC_BASE_URL` there with its
         /// own address, but passes the provider switches through as it found them.
         let processEnvironment: [String: String]
+        /// Files in these scopes that `env` above could not see into (`unparseableSettingsFiles`).
+        let unparseable: [String]
 
-        init(env: [String: Any], duplicateKeys: [String], processEnvironment: [String: String] = [:]) {
+        init(env: [String: Any], duplicateKeys: [String],
+             processEnvironment: [String: String] = [:], unparseable: [String] = [])
+        {
             self.env = env
             self.duplicateKeys = duplicateKeys
             self.processEnvironment = processEnvironment
+            self.unparseable = unparseable
         }
 
         static func load(
@@ -473,7 +506,8 @@ enum LaunchSettings {
                 return LaunchSettings.duplicateKeys(inJSON: text)
             }
             return FallbackScope(env: env, duplicateKeys: Array(Set(duplicates)).sorted(),
-                                 processEnvironment: processEnvironment)
+                                 processEnvironment: processEnvironment,
+                                 unparseable: unparseableSettingsFiles(paths: paths))
         }
     }
 
@@ -516,6 +550,16 @@ enum LaunchSettings {
         let addressVerdict = forwardedAddressVerdict(value: value, env: env, fallback: fallback)
         guard case .displaces = addressVerdict else { return addressVerdict }
 
+        // With ours displaced, the user scopes are live, and one this command could not parse
+        // may hold a base URL or a provider switch it never saw. Even a loopback base URL in
+        // theirs does not settle it: a switch in the unread file would still win.
+        if !fallback.unparseable.isEmpty {
+            return .refuseFallbackUnusable(reason: """
+                \(fallback.unparseable.joined(separator: ", ")) could not be parsed here, though \
+                Claude Code's parser may accept it, so what it sets is unknown
+                """)
+        }
+
         // The address is fine. The provider switches can still take the session elsewhere,
         // and with ours displaced, each one resolves theirs → user scopes → environment.
         let on = providerSwitches.filter { key in
@@ -553,7 +597,6 @@ enum LaunchSettings {
         // JSONSerialization kept (the first) rather than the one Claude Code keeps (the last).
         // The provider switches move it too. Other repeated keys cannot, and are not this
         // check's business.
-        let endpointKeys = Set(["env", "ANTHROPIC_BASE_URL"] + providerSwitches)
         let moving = fallback.duplicateKeys.filter(endpointKeys.contains)
         if !moving.isEmpty {
             return .refuseFallbackUnusable(reason: """
@@ -772,14 +815,16 @@ enum LaunchSettings {
         }
     }
 
-    /// Keys repeated within one object in any managed settings file. The parse below keeps the
-    /// first value and Claude Code keeps the last, so a repeated key in policy is a value this
-    /// command cannot vouch for.
+    /// Endpoint keys repeated within one object in any managed settings file. The parse below
+    /// keeps the first value and Claude Code keeps the last, so a repeated `env`, base URL or
+    /// provider switch in policy is a value this command cannot vouch for. Other repeats cannot
+    /// move the session and are not grounds to refuse every launch on the Mac.
     static func managedDuplicateKeys(paths: [URL] = managedScopePaths()) -> [String] {
-        paths.flatMap { path -> [String] in
+        let repeated = paths.flatMap { path -> [String] in
             guard let text = try? String(contentsOf: path, encoding: .utf8) else { return [] }
             return duplicateKeys(inJSON: text)
-        }.sorted()
+        }
+        return Array(Set(repeated.filter(endpointKeys.contains))).sorted()
     }
 
     /// Reads the managed scope alone, without merging it into anything.
@@ -827,6 +872,7 @@ enum LaunchError: LocalizedError, Equatable {
     case displacedFallbackRefused(host: String)
     case displacedFallbackUnusable(reason: String)
     case managedProviderRefused(keys: [String])
+    case managedSettingsUncheckable(reason: String)
     case forwardedProviderRefused(keys: [String])
     case serverUnreachable(url: String)
     case serverRequiresAuth(url: String)
@@ -900,6 +946,13 @@ enum LaunchError: LocalizedError, Equatable {
                 only the LAST --settings and would read this one itself, so the address the \
                 session uses was never checked. Refusing rather than launching unchecked.
                 """
+        case .managedSettingsUncheckable(let reason):
+            return """
+                Refusing to launch: managed (MDM/policy) settings on this Mac cannot be checked: \
+                \(reason). Managed settings outrank the --settings this command passes, so they \
+                decide where the session goes, and this command cannot tell where that is. Ask \
+                whoever manages this Mac to correct the file.
+                """
         case .managedProviderRefused(let keys):
             return """
                 Refusing to launch: managed (MDM/policy) settings on this Mac turn on \
@@ -927,12 +980,14 @@ enum LaunchError: LocalizedError, Equatable {
                 one in the --settings you pass.
                 """
         case .displacedFallbackUnusable(let reason):
+            // Worded without claiming what the forwarded file holds: this fires both when it
+            // names no base URL and when it names a loopback one but an unreadable user scope
+            // could still turn a provider switch on.
             return """
-                a --settings you passed replaces this launch's own and names no \
-                ANTHROPIC_BASE_URL, so the session falls back to your Claude Code settings \
-                (~/.claude/settings.json, or .claude/settings.json / settings.local.json in this \
-                directory), and those cannot be checked: \(reason). Refusing rather than \
-                launching unchecked.
+                a --settings you passed replaces this launch's own, so for anything it does not \
+                set, your Claude Code settings decide again (~/.claude/settings.json, or \
+                .claude/settings.json / settings.local.json in this directory) — and those \
+                cannot be checked: \(reason). Refusing rather than launching unchecked.
                 """
         case .forwardedSettingsRefused(let host):
             return """

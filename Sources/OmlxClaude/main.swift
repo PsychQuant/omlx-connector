@@ -162,6 +162,24 @@ do {
 // attributed, and a key like ANTHROPIC_BASE_URL is one we normally win.
 let managedSettings = LaunchSettings.loadManagedSettings()
 
+// Before judging what the managed scope says, make sure all of it was read. The loader skips a
+// file it cannot parse, and Claude Code's parser accepts inputs this one rejects; judging the
+// rest would vouch for a policy whose base URL was never seen.
+let managedUnparseable = LaunchSettings.unparseableSettingsFiles(paths: LaunchSettings.managedScopePaths())
+if !managedUnparseable.isEmpty {
+    fail(LaunchError.managedSettingsUncheckable(reason: """
+        \(managedUnparseable.joined(separator: ", ")) could not be parsed here, though Claude \
+        Code's parser may accept it
+        """))
+}
+let managedDuplicates = LaunchSettings.managedDuplicateKeys()
+if !managedDuplicates.isEmpty {
+    fail(LaunchError.managedSettingsUncheckable(reason: """
+        a managed settings file repeats \(managedDuplicates.joined(separator: ", ")), and this \
+        command keeps the first value while Claude Code keeps the last
+        """))
+}
+
 // A managed ANTHROPIC_BASE_URL outranks ours, so if it points off this machine the loopback
 // check above described an address the session will not use. We cannot override the policy;
 // we can decline to launch into it. Warning and continuing — which is what this did — left
@@ -178,14 +196,6 @@ let managedProviders = LaunchSettings.managedProviderSwitchesOn(managedSettings:
 if !managedProviders.isEmpty {
     fail(LaunchError.managedProviderRefused(keys: managedProviders))
 }
-let managedDuplicates = LaunchSettings.managedDuplicateKeys()
-if !managedDuplicates.isEmpty {
-    fail(LaunchError.managedBaseURLUnusable(reason: """
-        a managed settings file repeats \(managedDuplicates.joined(separator: ", ")), and this \
-        command keeps the first value while Claude Code keeps the last
-        """))
-}
-
 let managed = LaunchSettings.managedConflicts(managedSettings: managedSettings)
 if !managed.isEmpty {
     // The wording lives in LaunchSettings so it can be tested: since #11 this list can name
