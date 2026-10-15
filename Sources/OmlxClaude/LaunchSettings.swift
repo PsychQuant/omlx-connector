@@ -77,7 +77,43 @@ enum LaunchSettings {
             env["ANTHROPIC_AUTH_TOKEN"] = token
         }
 
+        // Asserted off. Any one of these sends the session to a cloud provider and ignores
+        // ANTHROPIC_BASE_URL, so the loopback check would describe nothing the session does.
+        // oMLX passes them through from the environment untouched.
+        for key in providerSwitches { env[key] = "0" }
+
         return env
+    }
+
+    /// Claude Code's provider switches, from its env-var documentation (checked 2026-10-15).
+    /// Each is an ordinary on/off variable: `0` turns it off.
+    static let providerSwitches = [
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_VERTEX",
+    ]
+
+    /// Whether a provider switch's value turns it on — anything not recognisably off.
+    ///
+    /// Claude Code accepts a short list of truthy spellings, so this refuses some values it
+    /// would ignore (`"2"`). The other direction is the one that matters: a value read as off
+    /// here and on there is a session this command let through to a cloud provider.
+    static func providerSwitchIsOn(_ value: Any) -> Bool {
+        if let text = value as? String {
+            let off: Set<String> = ["", "0", "false", "no", "off"]
+            return !off.contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        if let number = value as? NSNumber { return number.doubleValue != 0 }
+        return true
+    }
+
+    /// Provider switches a managed policy turns on. Managed settings outrank ours, so the
+    /// `"0"` this launch asserts loses to them.
+    static func managedProviderSwitchesOn(managedSettings: [String: Any]) -> [String] {
+        let env = managedSettings["env"] as? [String: Any] ?? [:]
+        return providerSwitches.filter { env[$0].map(providerSwitchIsOn) ?? false }
     }
 
     /// Keys the launcher sets whose values depend on oMLX's model selection, which we
@@ -223,6 +259,9 @@ enum LaunchSettings {
         case refuseFallback(host: String)
         /// As above, but the fallback value is one this command cannot check.
         case refuseFallbackUnusable(reason: String)
+        /// With ours displaced, a provider switch ends up on — from theirs, the user scopes,
+        /// or the environment oMLX passes through (round 7 A5).
+        case refuseProvider(keys: [String])
         /// Theirs could not be read or parsed. Since round 8 this **refuses** (see
         /// `forwardedSettingsOutcome`): the session's endpoint is then unknown and was never
         /// checked. #10 originally reported it and launched; that was fail-open.
@@ -252,6 +291,8 @@ enum LaunchSettings {
             return .refuse(.displacedFallbackRefused(host: host))
         case .refuseFallbackUnusable(let reason):
             return .refuse(.displacedFallbackUnusable(reason: reason))
+        case .refuseProvider(let keys):
+            return .refuse(.forwardedProviderRefused(keys: keys))
         case .unreadable(let value, let reason):
             return .refuse(.forwardedSettingsUnreadable(value: displayValue(value), reason: reason))
         }
@@ -412,14 +453,27 @@ enum LaunchSettings {
         let env: [String: Any]
         /// Keys repeated within one object in any of these files.
         let duplicateKeys: [String]
+        /// The environment oMLX hands on. It overwrites `ANTHROPIC_BASE_URL` there with its
+        /// own address, but passes the provider switches through as it found them.
+        let processEnvironment: [String: String]
 
-        static func load(paths: [URL] = settingsScopePaths()) -> FallbackScope {
+        init(env: [String: Any], duplicateKeys: [String], processEnvironment: [String: String] = [:]) {
+            self.env = env
+            self.duplicateKeys = duplicateKeys
+            self.processEnvironment = processEnvironment
+        }
+
+        static func load(
+            paths: [URL] = settingsScopePaths(),
+            processEnvironment: [String: String] = ProcessInfo.processInfo.environment
+        ) -> FallbackScope {
             let env = loadUserSettings(paths: paths)["env"] as? [String: Any] ?? [:]
             let duplicates = paths.flatMap { path -> [String] in
                 guard let text = try? String(contentsOf: path, encoding: .utf8) else { return [] }
                 return LaunchSettings.duplicateKeys(inJSON: text)
             }
-            return FallbackScope(env: env, duplicateKeys: Array(Set(duplicates)).sorted())
+            return FallbackScope(env: env, duplicateKeys: Array(Set(duplicates)).sorted(),
+                                 processEnvironment: processEnvironment)
         }
     }
 
@@ -458,8 +512,25 @@ enum LaunchSettings {
             return .unreadable(value: value, reason: "not a JSON object")
         }
 
-        guard let env = parsed["env"] as? [String: Any], let rawValue = env["ANTHROPIC_BASE_URL"]
-        else { return fallbackVerdict(value: value, fallback: fallback) }
+        let env = parsed["env"] as? [String: Any] ?? [:]
+        let addressVerdict = forwardedAddressVerdict(value: value, env: env, fallback: fallback)
+        guard case .displaces = addressVerdict else { return addressVerdict }
+
+        // The address is fine. The provider switches can still take the session elsewhere,
+        // and with ours displaced, each one resolves theirs → user scopes → environment.
+        let on = providerSwitches.filter { key in
+            let effective: Any? = env[key] ?? fallback.env[key] ?? fallback.processEnvironment[key]
+            return effective.map(providerSwitchIsOn) ?? false
+        }
+        return on.isEmpty ? addressVerdict : .refuseProvider(keys: on)
+    }
+
+    private static func forwardedAddressVerdict(
+        value: String, env: [String: Any], fallback: FallbackScope
+    ) -> ForwardedSettingsVerdict {
+        guard let rawValue = env["ANTHROPIC_BASE_URL"] else {
+            return fallbackVerdict(value: value, fallback: fallback)
+        }
         guard let raw = rawValue as? String else {
             return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL is not a string")
         }
@@ -480,8 +551,10 @@ enum LaunchSettings {
     private static func fallbackVerdict(value: String, fallback: FallbackScope) -> ForwardedSettingsVerdict {
         // A repeated `env` or `ANTHROPIC_BASE_URL` means the merge above may hold the value
         // JSONSerialization kept (the first) rather than the one Claude Code keeps (the last).
-        // Other repeated keys cannot move the endpoint and are not this check's business.
-        let moving = fallback.duplicateKeys.filter { $0 == "env" || $0 == "ANTHROPIC_BASE_URL" }
+        // The provider switches move it too. Other repeated keys cannot, and are not this
+        // check's business.
+        let endpointKeys = Set(["env", "ANTHROPIC_BASE_URL"] + providerSwitches)
+        let moving = fallback.duplicateKeys.filter(endpointKeys.contains)
         if !moving.isEmpty {
             return .refuseFallbackUnusable(reason: """
                 they repeat the key \(moving.joined(separator: ", ")), and this command keeps the \
@@ -753,6 +826,8 @@ enum LaunchError: LocalizedError, Equatable {
     case forwardedSettingsUnreadable(value: String, reason: String)
     case displacedFallbackRefused(host: String)
     case displacedFallbackUnusable(reason: String)
+    case managedProviderRefused(keys: [String])
+    case forwardedProviderRefused(keys: [String])
     case serverUnreachable(url: String)
     case serverRequiresAuth(url: String)
     case credentialRejected(url: String)
@@ -824,6 +899,22 @@ enum LaunchError: LocalizedError, Equatable {
                 a --settings you passed (\(value)) could not be read: \(reason). Claude Code reads \
                 only the LAST --settings and would read this one itself, so the address the \
                 session uses was never checked. Refusing rather than launching unchecked.
+                """
+        case .managedProviderRefused(let keys):
+            return """
+                Refusing to launch: managed (MDM/policy) settings on this Mac turn on \
+                \(keys.joined(separator: ", ")). That sends the session to a cloud provider and \
+                ignores ANTHROPIC_BASE_URL, and managed settings outrank the --settings this \
+                command passes, so the local model would not be the one answering. Ask whoever \
+                manages this Mac, or use plain `claude` if that provider is what you want.
+                """
+        case .forwardedProviderRefused(let keys):
+            return """
+                a --settings you passed replaces this launch's own, and with it gone \
+                \(keys.joined(separator: ", ")) ends up on — set in that file, in your Claude Code \
+                settings, or in the environment. That sends the session to a cloud provider and \
+                ignores ANTHROPIC_BASE_URL, so the loopback check this command ran says nothing \
+                about it. Refusing. Set the switch to "0" in the --settings you pass, or unset it.
                 """
         case .displacedFallbackRefused(let host):
             return """

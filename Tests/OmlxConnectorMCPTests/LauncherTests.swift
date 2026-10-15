@@ -846,6 +846,103 @@ final class DisplacedFallbackTests: XCTestCase {
     }
 }
 
+/// Round 7 A5: `CLAUDE_CODE_USE_BEDROCK` and its siblings route the session to a cloud
+/// provider and ignore `ANTHROPIC_BASE_URL` entirely, so the loopback check says nothing about
+/// a session that has one on. oMLX does not scrub them from the environment it passes on.
+final class ProviderSwitchTests: XCTestCase {
+
+    private let switches = ["CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_BEDROCK",
+                            "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
+                            "CLAUDE_CODE_USE_VERTEX"]
+
+    private func verdict(_ args: [String], fallbackEnv: [String: Any] = [:],
+                         duplicates: [String] = [], process: [String: String] = [:])
+        -> LaunchSettings.ForwardedSettingsVerdict
+    {
+        LaunchSettings.forwardedSettingsVerdict(
+            arguments: args,
+            fallback: .init(env: fallbackEnv, duplicateKeys: duplicates, processEnvironment: process)
+        ) { _ in nil }
+    }
+
+    func testTheListIsTheDocumentedFive() {
+        XCTAssertEqual(LaunchSettings.providerSwitches, switches)
+    }
+
+    func testPayloadTurnsEverySwitchOff() {
+        let env = LaunchSettings.settingsPayload(
+            baseURL: "http://127.0.0.1:8000", authToken: .unknown, environment: [:])["env"]
+            as? [String: String] ?? [:]
+        for key in switches { XCTAssertEqual(env[key], "0", "\(key) must be asserted off") }
+        for key in switches {
+            XCTAssertTrue(LaunchSettings.overrideKeyNames.contains(key),
+                          "a displaced override loses \(key) too, so the notice must name it")
+        }
+    }
+
+    func testOnIsAnythingNotRecognisablyOff() {
+        // Fail closed: Claude Code reads a short list of truthy spellings, but a value this
+        // command misreads as off would be a session it let through to a cloud provider.
+        for value: Any in ["1", "true", "TRUE", " yes ", "on", "2", NSNumber(value: 1), true, ["x"]] {
+            XCTAssertTrue(LaunchSettings.providerSwitchIsOn(value), "\(value) should count as on")
+        }
+        for value: Any in ["0", "false", "No", " off ", "", NSNumber(value: 0), false] {
+            XCTAssertFalse(LaunchSettings.providerSwitchIsOn(value), "\(value) should count as off")
+        }
+    }
+
+    func testManagedSwitchOnRefusesAndOffIsSilent() {
+        XCTAssertEqual(LaunchSettings.managedProviderSwitchesOn(
+            managedSettings: ["env": ["CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "0"]]),
+                       ["CLAUDE_CODE_USE_BEDROCK"])
+        XCTAssertEqual(LaunchSettings.managedProviderSwitchesOn(managedSettings: [:]), [])
+        let text = LaunchError.managedProviderRefused(keys: ["CLAUDE_CODE_USE_BEDROCK"])
+            .errorDescription ?? ""
+        XCTAssertTrue(text.contains("CLAUDE_CODE_USE_BEDROCK"))
+        XCTAssertFalse(LaunchSettings.managedConflicts(
+            managedSettings: ["env": ["CLAUDE_CODE_USE_VERTEX": "0"]]).contains("CLAUDE_CODE_USE_VERTEX"),
+                       "a policy agreeing with us is not a conflict worth a notice")
+    }
+
+    func testForwardedSettingsTurningOneOnRefuses() {
+        XCTAssertEqual(verdict(["--settings", #"{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}"#]),
+                       .refuseProvider(keys: ["CLAUDE_CODE_USE_VERTEX"]))
+    }
+
+    func testDisplacedOverrideLetsUserScopeOrProcessEnvironmentTurnOneOn() {
+        XCTAssertEqual(verdict(["--settings", "{}"], fallbackEnv: ["CLAUDE_CODE_USE_BEDROCK": "1"]),
+                       .refuseProvider(keys: ["CLAUDE_CODE_USE_BEDROCK"]))
+        XCTAssertEqual(verdict(["--settings", "{}"], process: ["CLAUDE_CODE_USE_FOUNDRY": "1"]),
+                       .refuseProvider(keys: ["CLAUDE_CODE_USE_FOUNDRY"]))
+    }
+
+    func testPrecedenceForwardedThenUserScopeThenProcess() {
+        let off = #"{"env":{"CLAUDE_CODE_USE_BEDROCK":"0"}}"#
+        XCTAssertEqual(verdict(["--settings", off], fallbackEnv: ["CLAUDE_CODE_USE_BEDROCK": "1"]),
+                       .displaces(value: off))
+        XCTAssertEqual(verdict(["--settings", "{}"], fallbackEnv: ["CLAUDE_CODE_USE_BEDROCK": "0"],
+                               process: ["CLAUDE_CODE_USE_BEDROCK": "1"]),
+                       .displaces(value: "{}"))
+    }
+
+    func testOursStandingMeansTheProcessEnvironmentIsOutranked() {
+        XCTAssertEqual(verdict(["--model", "m"], process: ["CLAUDE_CODE_USE_BEDROCK": "1"]), .absent)
+    }
+
+    func testRepeatedSwitchInUserScopeRefuses() {
+        guard case .refuseFallbackUnusable = verdict(
+            ["--settings", "{}"], duplicates: ["CLAUDE_CODE_USE_BEDROCK"])
+        else { return XCTFail("a repeated switch is read differently by the two parsers") }
+    }
+
+    func testOutcomeIsARefusalNamingTheKeys() {
+        XCTAssertEqual(LaunchSettings.forwardedSettingsOutcome(.refuseProvider(keys: ["CLAUDE_CODE_USE_VERTEX"])),
+                       .refuse(.forwardedProviderRefused(keys: ["CLAUDE_CODE_USE_VERTEX"])))
+        XCTAssertTrue((LaunchError.forwardedProviderRefused(keys: ["CLAUDE_CODE_USE_VERTEX"])
+            .errorDescription ?? "").contains("CLAUDE_CODE_USE_VERTEX"))
+    }
+}
+
 /// Round 7 A3: the forwarded and managed checks judged a raw string Claude Code parses with
 /// WHATWG, using Foundation. Spellings the two disagree on must fail closed.
 final class BaseURLJudgementTests: XCTestCase {

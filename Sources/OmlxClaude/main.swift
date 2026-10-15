@@ -174,6 +174,10 @@ case .refuse(let host):
 case .refuseUnusable(let reason):
     fail(LaunchError.managedBaseURLUnusable(reason: reason))
 }
+let managedProviders = LaunchSettings.managedProviderSwitchesOn(managedSettings: managedSettings)
+if !managedProviders.isEmpty {
+    fail(LaunchError.managedProviderRefused(keys: managedProviders))
+}
 let managedDuplicates = LaunchSettings.managedDuplicateKeys()
 if !managedDuplicates.isEmpty {
     fail(LaunchError.managedBaseURLUnusable(reason: """
