@@ -219,7 +219,10 @@ if !conflicts.isEmpty {
 
 let settings: String
 do {
-    settings = try LaunchSettings.settingsJSON(baseURL: probeURL, authToken: authToken)
+    settings = try LaunchSettings.settingsJSON(
+        baseURL: probeURL, authToken: authToken,
+        userEnv: LaunchSettings.loadUserSettings()["env"] as? [String: Any] ?? [:],
+        crossSession: ProbeTarget.flagPresent("--cross-session", in: forwarded))
 } catch {
     fail(error)
 }

@@ -329,6 +329,27 @@ enum ProbeTarget {
         return found
     }
 
+    /// Whether a value-less oMLX flag such as `--cross-session` is given, argparse-style: any
+    /// unambiguous prefix counts, and nothing past the `--` separator is oMLX's.
+    static func flagPresent(_ flag: String, in arguments: [String]) -> Bool {
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument == "--" { return false }
+            let (matched, inlineValue) = matchOption(argument)
+            if matched == flag { return true }
+            // Step over the value of an option that takes one, so `--model --cross` style
+            // inputs are read the way argparse reads them.
+            if let matched, inlineValue == nil, !omlxFlagOptions.contains(matched),
+                index + 1 < arguments.count, looksLikeValue(arguments[index + 1])
+            {
+                index += 1
+            }
+            index += 1
+        }
+        return false
+    }
+
     /// Resolves one argv token to the oMLX option it names, argparse-style.
     ///
     /// Returns the canonical option and, for `--opt=value` form, the inline value.

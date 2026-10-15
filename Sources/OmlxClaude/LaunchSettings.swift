@@ -44,12 +44,17 @@ enum LaunchSettings {
     /// Keys we re-assert, with values we can compute without knowing which model oMLX
     /// will end up serving.
     ///
-    /// Mirrors `integrations/claude.py` as of oMLX 0.6.4 — see
+    /// Mirrors `integrations/claude.py` as of oMLX 0.7.0 — see
     /// `UpstreamWorkaround.lastVerifiedOmlxVersion`, which is what tells you when this
     /// list is worth re-reading.
-    static func overrides(baseURL: String, authToken: ProbeTarget.AuthToken)
-        -> [String: String]
-    {
+    ///
+    /// `inheritedEnv` is what would apply without us — the user scopes over the process
+    /// environment — and is read only for the proxy bypass, which extends it rather than
+    /// replacing it.
+    static func overrides(
+        baseURL: String, authToken: ProbeTarget.AuthToken,
+        crossSession: Bool = false, inheritedEnv: [String: Any] = [:]
+    ) -> [String: String] {
         var env = [
             // The ones the launcher sets and settings.json most often shadows.
             "ANTHROPIC_BASE_URL": baseURL,
@@ -60,7 +65,6 @@ enum LaunchSettings {
             // inference mid-generation, since a cold model load alone can outlast it.
             "API_TIMEOUT_MS": "3000000",
             "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
 
             // Ours, not the launcher's. Correct for model IDs Claude Code recognizes;
             // inert for the ones oMLX serves, which are never recognized — so it does
@@ -82,7 +86,45 @@ enum LaunchSettings {
         // oMLX passes them through from the environment untouched.
         for key in providerSwitches { env[key] = "0" }
 
+        // oMLX's two branches, mirrored (round 7, C). Without --cross-session it disables all
+        // non-essential traffic. With it, it leaves that key UNSET — cross-session messaging
+        // needs the traffic — and opts out of four services one by one instead. The key is
+        // read for set-ness, so "0" would still disable: absent is the only way to match.
+        if crossSession {
+            for key in ["DISABLE_AUTOUPDATER", "DISABLE_ERROR_REPORTING", "DISABLE_FEEDBACK_COMMAND",
+                        "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY"] {
+                env[key] = "1"
+            }
+        } else {
+            env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        }
+
+        // The session is plaintext http to loopback. An HTTP(S)_PROXY from the shell or a
+        // settings file would route it through the proxy — off the machine — unless loopback
+        // is exempt. Both spellings, since clients disagree on which they read.
+        let host = (URLComponents(string: baseURL)?.host ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        for key in ["NO_PROXY", "no_proxy"] {
+            env[key] = loopbackBypass(existing: inheritedEnv[key] as? String, host: host)
+        }
+
         return env
+    }
+
+    /// `existing` with loopback — and the host actually in use — added where missing.
+    static func loopbackBypass(existing: String?, host: String) -> String {
+        let present = Set((existing ?? "").split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces).lowercased()
+        })
+        var missing: [String] = []
+        for name in ["127.0.0.1", "localhost", "::1", host]
+        where !name.isEmpty && !present.contains(name.lowercased()) && !missing.contains(name) {
+            missing.append(name)
+        }
+        guard let existing, !existing.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return missing.joined(separator: ",")
+        }
+        return missing.isEmpty ? existing : existing + "," + missing.joined(separator: ",")
     }
 
     /// Claude Code's provider switches, from its env-var documentation (checked 2026-10-15).
@@ -148,6 +190,7 @@ enum LaunchSettings {
     /// do not replicate. If the user's own settings define one of these, oMLX loses
     /// and we cannot win it back on their behalf.
     static let modelDependentKeys = [
+        "ANTHROPIC_MODEL",  // set by oMLX 0.7.0 whenever a model is chosen
         "ANTHROPIC_DEFAULT_OPUS_MODEL",
         "ANTHROPIC_DEFAULT_SONNET_MODEL",
         "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -636,9 +679,12 @@ enum LaunchSettings {
     /// The keys a forwarded `--settings` would displace. Derived from the real payload rather
     /// than hand-listed, so a key added to `overrides` cannot go unnamed here.
     static var overrideKeyNames: [String] {
-        var names = Array(overrides(baseURL: "http://127.0.0.1:8000", authToken: .unknown).keys)
-        names.append("disableAutoMode")
-        return names.sorted()
+        // From the whole payload, not just `env`: the top-level keys (disableAutoMode,
+        // useAutoModeDuringPlan) are displaced along with the rest.
+        let payload = settingsPayload(
+            baseURL: "http://127.0.0.1:8000", authToken: .unknown, environment: [:])
+        let env = payload["env"] as? [String: String] ?? [:]
+        return (Array(env.keys) + payload.keys.filter { $0 != "env" }).sorted()
     }
 
     /// Everything the `--settings` argument asserts, `env` being one member of it.
@@ -654,9 +700,21 @@ enum LaunchSettings {
     static func settingsPayload(
         baseURL: String,
         authToken: ProbeTarget.AuthToken,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        userEnv: [String: Any] = [:],
+        crossSession: Bool = false
     ) -> [String: Any] {
-        var payload: [String: Any] = ["env": overrides(baseURL: baseURL, authToken: authToken)]
+        // What would apply without us: the user scopes outrank the process environment.
+        var inherited: [String: Any] = environment
+        inherited.merge(userEnv) { _, user in user }
+        var payload: [String: Any] = [
+            "env": overrides(baseURL: baseURL, authToken: authToken,
+                             crossSession: crossSession, inheritedEnv: inherited),
+            // oMLX 0.7.0 passes this only when the caller passes no --settings, and this
+            // launch always passes one. Local prefill can outlast the plan classifier's
+            // deadline, so planning keeps manual approval.
+            "useAutoModeDuringPlan": false,
+        ]
 
         // Auto mode hands review to a classifier on the assumption that the acting model is
         // a hosted one. This command replaces the acting model, so the assumption does not
@@ -673,10 +731,13 @@ enum LaunchSettings {
     static func settingsJSON(
         baseURL: String,
         authToken: ProbeTarget.AuthToken,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        userEnv: [String: Any] = [:],
+        crossSession: Bool = false
     ) throws -> String {
         let payload = settingsPayload(
-            baseURL: baseURL, authToken: authToken, environment: environment)
+            baseURL: baseURL, authToken: authToken, environment: environment,
+            userEnv: userEnv, crossSession: crossSession)
         let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         guard let text = String(data: data, encoding: .utf8) else {
             throw LaunchError.settingsEncodingFailed

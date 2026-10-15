@@ -38,16 +38,16 @@ final class UpstreamWorkaroundStalenessTests: XCTestCase {
     }
 
     func testReleaseCandidateOfTheBaselineIsSilent() {
-        // Baseline is 0.6.4. The release candidates that led up to it are *older*,
-        // so they must stay silent. This is the direction that breaks if the
-        // comparator ever reads a pre-release tag as an increment.
-        XCTAssertNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.6.4rc1"))
+        // Baseline is 0.7.0 (moved from 0.6.4 in round 8). The release candidates that led
+        // up to it are *older*, so they must stay silent. This is the direction that breaks
+        // if the comparator ever reads a pre-release tag as an increment.
+        XCTAssertNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.7.0rc1"))
     }
 
     func testReleaseCandidateOfALaterVersionTriggers() {
         // The other direction, so neither test can pass by refusing everything:
-        // 0.6.5rc1 is past the baseline even though it is not a final release.
-        XCTAssertNotNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.6.5rc1"))
+        // 0.7.1rc1 is past the baseline even though it is not a final release.
+        XCTAssertNotNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.7.1rc1"))
     }
 
     // `staleness` has three outcomes; `stalenessNotice` reports only one of them. The

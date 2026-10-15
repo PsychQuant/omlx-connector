@@ -123,7 +123,18 @@ public enum UpstreamWorkaround {
     /// invisible to address resolution, because neither the old parser nor the new
     /// one reads a flag after `--` as an oMLX option, which is what
     /// `ProbeTarget.resolve` already assumes when it stops there.
-    public static let lastVerifiedOmlxVersion = "0.6.4"
+    ///
+    /// 0.6.4 -> 0.7.0, re-read 2026-10-15 against `~/Developer/omlx` at v0.7.0
+    /// (`integrations/claude.py`, `integrations/base.py`, `cli.py` launch_command,
+    /// `settings.py` GlobalSettings.load), for PR #7 round 8. Four things moved, each now
+    /// mirrored: `ANTHROPIC_MODEL` is set (model-dependent, so reported, not asserted);
+    /// `--cross-session` leaves CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC unset in favour of
+    /// four granular opt-outs; `useAutoModeDuringPlan:false` is passed as `--settings` only
+    /// when the caller passes none, which this launch never does; and the address `launch`
+    /// connects to comes from OMLX_HOST / OMLX_PORT and settings.json as well as the flags.
+    /// Unchanged: `_scrubbed_env` still removes only the three Python keys, the credential is
+    /// still reassigned every launch, and #2715 / #2716 are still open.
+    public static let lastVerifiedOmlxVersion = "0.7.0"
 
     /// What the launcher should say about the installed oMLX, if anything.
     public enum Staleness: Equatable {

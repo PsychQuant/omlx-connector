@@ -112,7 +112,7 @@ remembering this mechanism exists to remove.
 **Bump it only after re-reading `integrations/claude.py` and `cli.py` in the
 installed oMLX**, not merely after confirming a launch still works.
 
-### What the environment does across the exec, read at 0.6.4
+### What the environment does across the exec, read at 0.7.0
 
 Two facts about `omlx launch claude` that the re-read establishes, both load-bearing and
 neither obvious from this side of the exec. They belong here rather than in a commit
@@ -133,8 +133,9 @@ usable channel in general and a dead one for this key specifically. It is also t
 the credential currently travels in the `--settings` payload, which is a command-line
 argument — see issue #8.
 
-Both were read against 0.6.4. They are the kind of thing a bump is supposed to re-check,
-so re-read them when moving the baseline rather than assuming they held.
+Both were read against 0.6.4 and re-read against 0.7.0 on 2026-10-15 (PR #7 round 8);
+both held. They are the kind of thing a bump is supposed to re-check, so re-read them
+when moving the baseline rather than assuming they held.
 
 ## Finding the commits for an issue needs a boundary, not `#N`
 
