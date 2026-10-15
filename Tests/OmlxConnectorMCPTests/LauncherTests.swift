@@ -442,23 +442,38 @@ final class SettingsPayloadShapeTests: XCTestCase {
 /// can only name it. Naming it correctly means looking where it actually lives.
 final class ManagedAutoModeTests: XCTestCase {
 
-    func testManagedTopLevelDisableAutoModeIsNamed() {
+    func testManagedTopLevelThatAllowsAutoModeIsNamed() {
         // The trap this test exists for: `managedConflicts` reads managedSettings["env"],
         // and `disableAutoMode` is NOT an environment variable — it is a top-level settings
         // key. Registering it among the env-scanned keys would produce a check that can
         // never fire, which is the inert-mechanism failure this repo already shipped once
         // with CLAUDE_CODE_DISABLE_1M_CONTEXT.
-        let managed: [String: Any] = ["disableAutoMode": "disable"]
-        XCTAssertTrue(LaunchSettings.managedConflicts(managedSettings: managed)
+        //
+        // #11 IS-2: this fixture used to be "disable", and the test pinned it as a conflict.
+        // A managed "disable" AGREES with this launch; naming it told the operator they had
+        // been overridden when they had not. Only a value that leaves auto mode on is.
+        XCTAssertTrue(LaunchSettings.managedConflicts(managedSettings: ["disableAutoMode": false])
+            .contains("disableAutoMode"))
+        XCTAssertFalse(LaunchSettings.managedConflicts(managedSettings: ["disableAutoMode": "disable"])
             .contains("disableAutoMode"))
     }
 
     func testManagedNestedPermissionsFormIsNamedToo() {
         // Claude Code documents `permissions.disableAutoMode` as an accepted spelling. A
         // check that only knew the top-level one would miss half the policies that set it.
-        let managed: [String: Any] = ["permissions": ["disableAutoMode": "disable"]]
-        XCTAssertTrue(LaunchSettings.managedConflicts(managedSettings: managed)
+        XCTAssertTrue(LaunchSettings.managedConflicts(
+            managedSettings: ["permissions": ["disableAutoMode": false]])
             .contains("permissions.disableAutoMode"))
+        XCTAssertFalse(LaunchSettings.managedConflicts(
+            managedSettings: ["permissions": ["disableAutoMode": "disable"]])
+            .contains("permissions.disableAutoMode"))
+    }
+
+    func testOptInMeansThereIsNothingOfOursToOverride() {
+        // #11 IS-3: with OMLX_ALLOW_AUTO_MODE=1 this launch asserts no disableAutoMode, so a
+        // notice saying policy overrode it described an assertion that was never made.
+        XCTAssertEqual(LaunchSettings.managedConflicts(
+            managedSettings: ["disableAutoMode": false], autoModeOptIn: true), [])
     }
 
     func testManagedSettingsWithoutTheKeyStayQuiet() {
@@ -550,6 +565,23 @@ final class ManagedConflictNoticeTests: XCTestCase {
         let aboutURL = LaunchSettings.managedConflictNotice(keys: ["ANTHROPIC_BASE_URL"])
         XCTAssertTrue(aboutURL.lowercased().contains("address"),
             "the address warning must survive for the key it was written for")
+    }
+
+    func testCredentialOnlyConflictGetsACredentialSentenceNotTheAddressOne() {
+        // #11 IS-1: ANTHROPIC_AUTH_TOKEN and ANTHROPIC_API_KEY sat in the address set, so a
+        // policy setting only a credential was told the address might be wrong.
+        for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"] {
+            let notice = LaunchSettings.managedConflictNotice(keys: [key])
+            XCTAssertFalse(notice.lowercased().contains("address"), key)
+            XCTAssertTrue(notice.lowercased().contains("credential"), key)
+        }
+    }
+
+    func testModelDependentKeysAreNotSaidToBeAssertedByThisLaunch() {
+        // #11 IS-4: the opening sentence said "what this launch asserts for them" — false for
+        // the model-dependent keys, for which this launch asserts nothing and oMLX does.
+        let notice = LaunchSettings.managedConflictNotice(keys: ["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        XCTAssertFalse(notice.contains("this launch asserts"))
     }
 
     func testMixedKeysStillGetTheAddressSentence() {

@@ -787,7 +787,7 @@ enum LaunchSettings {
     /// and CLAUDE.md spelled out the consequence: on a managed Mac the loopback gate
     /// verifies an address the session does not use. The gate says 127.0.0.1, the session
     /// leaves for the policy endpoint, and the bearer token goes with it.
-    static func managedConflicts(managedSettings: [String: Any]) -> [String] {
+    static func managedConflicts(managedSettings: [String: Any], autoModeOptIn: Bool = false) -> [String] {
         let env = managedSettings["env"] as? [String: Any] ?? [:]
         let keysWeWouldOtherwiseWin = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
                                        "API_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_1M_CONTEXT"]
@@ -799,12 +799,23 @@ enum LaunchSettings {
         // shipped once. It sits at the top level of a settings file, and Claude Code
         // documents `permissions.disableAutoMode` as a second accepted spelling; a policy
         // using the one we did not look for would go unnamed.
+        //
+        // Named only when the policy's value turns auto mode back ON (#11 IS-2): a managed
+        // "disable" agrees with this launch, and naming it said we had been overridden when we
+        // had not. And not at all under OMLX_ALLOW_AUTO_MODE=1 (IS-3), when this launch
+        // asserts no disableAutoMode for policy to override.
         var fromTopLevel: [String] = []
-        if managedSettings["disableAutoMode"] != nil { fromTopLevel.append("disableAutoMode") }
-        if let permissions = managedSettings["permissions"] as? [String: Any],
-            permissions["disableAutoMode"] != nil
-        {
-            fromTopLevel.append("permissions.disableAutoMode")
+        func allowsAutoMode(_ value: Any?) -> Bool {
+            guard let value else { return false }
+            return (value as? String) != "disable"
+        }
+        if !autoModeOptIn {
+            if allowsAutoMode(managedSettings["disableAutoMode"]) { fromTopLevel.append("disableAutoMode") }
+            if let permissions = managedSettings["permissions"] as? [String: Any],
+                allowsAutoMode(permissions["disableAutoMode"])
+            {
+                fromTopLevel.append("permissions.disableAutoMode")
+            }
         }
 
         return (fromEnv + fromTopLevel).sorted()
@@ -816,25 +827,34 @@ enum LaunchSettings {
     /// file: nothing there is unit-tested, and a mutation in it leaves the suite green. The
     /// text is the whole product of this path, so it is the part worth pinning.
     ///
-    /// The address sentence is conditional, and #11 is why. It used to be unconditional,
-    /// which was true while every key this could name was an address or a credential. Adding
-    /// `disableAutoMode` made it false for some inputs — a notice that answers a question the
-    /// operator did not ask, about a guarantee this key has nothing to do with.
+    /// Each sentence after the first is about one kind of key, and appears only when a key of
+    /// that kind is named. The address sentence used to fire for any key in a set that also
+    /// held the two credentials, so a policy setting only a credential was told its address
+    /// might be wrong (#11 IS-1).
+    ///
+    /// The first sentence makes no claim about who set the value being overridden. It once
+    /// said "what this launch asserts", which was never true for the model-dependent keys —
+    /// oMLX sets those and this launch asserts nothing for them — long before #11 added a key
+    /// (IS-4). The values win over whatever this launch or oMLX passes; that is the claim.
     static func managedConflictNotice(keys: [String]) -> String {
         let named = keys.joined(separator: ", ")
         var text = """
             managed (MDM/policy) settings on this Mac set \(named), which outrank even the \
-            --settings this command passes. Those values win, so what this launch asserts \
-            for them is not what the session will use.
+            --settings this command passes. Those values win over whatever this launch or \
+            oMLX passes for them.
             """
 
-        let addressKeys: Set<String> = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN",
-                                        "ANTHROPIC_API_KEY"]
-        if keys.contains(where: addressKeys.contains) {
+        if keys.contains("ANTHROPIC_BASE_URL") {
             text += """
                  The address checked a moment ago may therefore not be the address the \
                 session uses. Ask whoever manages this Mac before relying on the loopback \
                 guarantee here.
+                """
+        }
+        if keys.contains("ANTHROPIC_AUTH_TOKEN") || keys.contains("ANTHROPIC_API_KEY") {
+            text += """
+                 The session will present the policy's credential, not the one meant for \
+                this oMLX server; if the server rejects it, that is why.
                 """
         }
 

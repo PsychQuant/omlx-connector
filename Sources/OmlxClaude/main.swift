@@ -196,7 +196,8 @@ let managedProviders = LaunchSettings.managedProviderSwitchesOn(managedSettings:
 if !managedProviders.isEmpty {
     fail(LaunchError.managedProviderRefused(keys: managedProviders))
 }
-let managed = LaunchSettings.managedConflicts(managedSettings: managedSettings)
+let managed = LaunchSettings.managedConflicts(
+    managedSettings: managedSettings, autoModeOptIn: LaunchSettings.autoModeOptIn())
 if !managed.isEmpty {
     // The wording lives in LaunchSettings so it can be tested: since #11 this list can name
     // keys that have nothing to do with the address, and the sentence about addresses has to
