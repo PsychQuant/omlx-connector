@@ -216,7 +216,7 @@ do {
 // loopback check above would then have verified an address the session never uses; name it
 // otherwise, because silently losing the override is what #10 was filed about.
 switch LaunchSettings.forwardedSettingsOutcome(
-    LaunchSettings.forwardedSettingsVerdict(arguments: forwarded))
+    LaunchSettings.forwardedSettingsVerdict(arguments: forwarded, fallback: .load()))
 {
 case .silent:
     break

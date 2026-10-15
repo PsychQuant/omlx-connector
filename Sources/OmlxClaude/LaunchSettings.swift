@@ -218,6 +218,11 @@ enum LaunchSettings {
         /// Theirs carries something this launcher and Claude Code would read differently — a
         /// base URL two URL parsers disagree on, or a key that appears twice.
         case refuseUnusable(reason: String)
+        /// Theirs names no base URL, so the session falls back to the user/project/local
+        /// settings — and those point off this machine (round 7 A1).
+        case refuseFallback(host: String)
+        /// As above, but the fallback value is one this command cannot check.
+        case refuseFallbackUnusable(reason: String)
         /// Theirs could not be read or parsed. Since round 8 this **refuses** (see
         /// `forwardedSettingsOutcome`): the session's endpoint is then unknown and was never
         /// checked. #10 originally reported it and launched; that was fail-open.
@@ -243,6 +248,10 @@ enum LaunchSettings {
             return .refuse(.forwardedSettingsRefused(host: host))
         case .refuseUnusable(let reason):
             return .refuse(.forwardedSettingsUnusable(reason: reason))
+        case .refuseFallback(let host):
+            return .refuse(.displacedFallbackRefused(host: host))
+        case .refuseFallbackUnusable(let reason):
+            return .refuse(.displacedFallbackUnusable(reason: reason))
         case .unreadable(let value, let reason):
             return .refuse(.forwardedSettingsUnreadable(value: displayValue(value), reason: reason))
         }
@@ -392,10 +401,33 @@ enum LaunchSettings {
         return found
     }
 
+    /// What the session falls back to once a forwarded `--settings` has displaced ours.
+    ///
+    /// A forwarded `--settings` replaces only *our* `--settings` (Claude Code reads the last
+    /// one). It is still merged over the user, project and local scopes, and their `env`
+    /// outranks the process environment — which is where oMLX puts its own, checked,
+    /// `ANTHROPIC_BASE_URL`. So when theirs names no base URL, these scopes decide.
+    struct FallbackScope {
+        /// Merged `env`, later scopes winning — the same merge `loadUserSettings` does.
+        let env: [String: Any]
+        /// Keys repeated within one object in any of these files.
+        let duplicateKeys: [String]
+
+        static func load(paths: [URL] = settingsScopePaths()) -> FallbackScope {
+            let env = loadUserSettings(paths: paths)["env"] as? [String: Any] ?? [:]
+            let duplicates = paths.flatMap { path -> [String] in
+                guard let text = try? String(contentsOf: path, encoding: .utf8) else { return [] }
+                return LaunchSettings.duplicateKeys(inJSON: text)
+            }
+            return FallbackScope(env: env, duplicateKeys: Array(Set(duplicates)).sorted())
+        }
+    }
+
     /// Judge a forwarded `--settings`. `readFile` is injected so this stays testable without
     /// touching the filesystem — the decision is the thing worth testing, not the I/O.
     static func forwardedSettingsVerdict(
         arguments: [String],
+        fallback: FallbackScope,
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) -> ForwardedSettingsVerdict {
         guard let value = forwardedSettingsValue(arguments: arguments) else { return .absent }
@@ -427,7 +459,7 @@ enum LaunchSettings {
         }
 
         guard let env = parsed["env"] as? [String: Any], let rawValue = env["ANTHROPIC_BASE_URL"]
-        else { return .displaces(value: value) }
+        else { return fallbackVerdict(value: value, fallback: fallback) }
         guard let raw = rawValue as? String else {
             return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL is not a string")
         }
@@ -439,6 +471,34 @@ enum LaunchSettings {
             return .refuse(host: host)
         case .unusable(let reason):
             return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL cannot be checked: \(reason)")
+        }
+    }
+
+    /// The verdict when a forwarded `--settings` names no base URL: the session then uses
+    /// whatever the fallback scopes set, or, if they set none, the address oMLX passes in the
+    /// environment — the one `ProbeTarget.resolveChecked` already gated.
+    private static func fallbackVerdict(value: String, fallback: FallbackScope) -> ForwardedSettingsVerdict {
+        // A repeated `env` or `ANTHROPIC_BASE_URL` means the merge above may hold the value
+        // JSONSerialization kept (the first) rather than the one Claude Code keeps (the last).
+        // Other repeated keys cannot move the endpoint and are not this check's business.
+        let moving = fallback.duplicateKeys.filter { $0 == "env" || $0 == "ANTHROPIC_BASE_URL" }
+        if !moving.isEmpty {
+            return .refuseFallbackUnusable(reason: """
+                they repeat the key \(moving.joined(separator: ", ")), and this command keeps the \
+                first value while Claude Code keeps the last
+                """)
+        }
+        guard let rawValue = fallback.env["ANTHROPIC_BASE_URL"] else { return .displaces(value: value) }
+        guard let raw = rawValue as? String else {
+            return .refuseFallbackUnusable(reason: "their ANTHROPIC_BASE_URL is not a string")
+        }
+        switch judgeBaseURL(raw) {
+        case .loopback:
+            return .displaces(value: value)
+        case .notLoopback(let host):
+            return .refuseFallback(host: host)
+        case .unusable(let reason):
+            return .refuseFallbackUnusable(reason: "their ANTHROPIC_BASE_URL cannot be checked: \(reason)")
         }
     }
 
@@ -691,6 +751,8 @@ enum LaunchError: LocalizedError, Equatable {
     case forwardedSettingsRefused(host: String)
     case forwardedSettingsUnusable(reason: String)
     case forwardedSettingsUnreadable(value: String, reason: String)
+    case displacedFallbackRefused(host: String)
+    case displacedFallbackUnusable(reason: String)
     case serverUnreachable(url: String)
     case serverRequiresAuth(url: String)
     case credentialRejected(url: String)
@@ -762,6 +824,24 @@ enum LaunchError: LocalizedError, Equatable {
                 a --settings you passed (\(value)) could not be read: \(reason). Claude Code reads \
                 only the LAST --settings and would read this one itself, so the address the \
                 session uses was never checked. Refusing rather than launching unchecked.
+                """
+        case .displacedFallbackRefused(let host):
+            return """
+                a --settings you passed replaces this launch's own and names no \
+                ANTHROPIC_BASE_URL, so the session takes the one in your Claude Code settings \
+                (~/.claude/settings.json, or .claude/settings.json / settings.local.json in this \
+                directory) — and that is '\(host)', which is not loopback. The loopback check \
+                this command ran covered oMLX's address, which the session would no longer use. \
+                Refusing rather than warning. Remove that ANTHROPIC_BASE_URL, or put a loopback \
+                one in the --settings you pass.
+                """
+        case .displacedFallbackUnusable(let reason):
+            return """
+                a --settings you passed replaces this launch's own and names no \
+                ANTHROPIC_BASE_URL, so the session falls back to your Claude Code settings \
+                (~/.claude/settings.json, or .claude/settings.json / settings.local.json in this \
+                directory), and those cannot be checked: \(reason). Refusing rather than \
+                launching unchecked.
                 """
         case .forwardedSettingsRefused(let host):
             return """
