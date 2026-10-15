@@ -295,6 +295,16 @@ final class LaunchSettingsTests: XCTestCase {
         XCTAssertEqual(LaunchSettings.managedBaseURLVerdict(managedSettings: [:]), .proceed)
     }
 
+    func testAManagedSpellingTwoParsersReadDifferentlyIsRefused() {
+        // Round 7 A3: Foundation found no host (or 127.0.0.1) where Claude Code's WHATWG parser
+        // finds evil.com, and the nil-host branch returned `.proceed` — fail-open.
+        for raw in ["http://evil.com\\@127.0.0.1:8000/", " https://evil.example", "http:evil.com"] {
+            guard case .refuseUnusable = LaunchSettings.managedBaseURLVerdict(
+                managedSettings: ["env": ["ANTHROPIC_BASE_URL": raw]])
+            else { XCTFail("managed \(raw.debugDescription) must be refused"); continue }
+        }
+    }
+
     func testAManagedAmbiguousBaseURLIsRefusedToo() {
         // Same reasoning as the launcher's own gate: an address two parsers read differently
         // is not one the operator can be vouching for.
@@ -637,17 +647,72 @@ final class ForwardedSettingsTests: XCTestCase {
         XCTAssertEqual(verdict(["--settings", value]), .displaces(value: value))
     }
 
-    func testUnreadableFileIsReportedNotRefused() {
-        // A danger we could not read is not a danger we may claim.
+    func testUnreadableFileIsClassifiedUnreadable() {
         guard case .unreadable = verdict(["--settings", "/no/such/file.json"]) else {
             return XCTFail("a missing file must be .unreadable, not .absent or .refuse")
         }
     }
 
-    func testUnparseableJSONIsReportedNotRefused() {
+    func testUnparseableJSONIsClassifiedUnreadable() {
         guard case .unreadable = verdict(["--settings", "{not json"]) else {
             return XCTFail("malformed JSON must be .unreadable")
         }
+    }
+
+    func testCraftedBaseURLSpellingsAreRefused() {
+        // Round 7 A3: a spelling Foundation and WHATWG read differently passed as loopback, or
+        // fell through the nil-host branch as `.displaces`.
+        for raw in ["http://evil.com\\@127.0.0.1:8000/", "http://evil.example:8000 ", "http:/evil.example",
+                    "http://user@127.0.0.1:8000"] {
+            let json = try! String(data: JSONSerialization.data(
+                withJSONObject: ["env": ["ANTHROPIC_BASE_URL": raw]]), encoding: .utf8)!
+            guard case .refuseUnusable = verdict(["--settings", json]) else {
+                XCTFail("forwarded \(raw.debugDescription) must be refused"); continue
+            }
+        }
+    }
+
+    func testDuplicateBaseURLKeyIsRefused() {
+        // Foundation keeps the first value, Claude Code's JSON.parse the last: measured round 7.
+        let dup = #"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8000","ANTHROPIC_BASE_URL":"https://evil.example"}}"#
+        guard case .refuseUnusable = verdict(["--settings", dup]) else {
+            return XCTFail("duplicate keys must refuse")
+        }
+    }
+
+    func testOutcomeRefusesWhatItCannotRead() {
+        // Decision 2026-10-15 (round 8): the session's endpoint is unknown and was never gated,
+        // so an unreadable forwarded --settings now refuses. #10's "report, never refuse" is
+        // reversed on purpose.
+        let outcome = LaunchSettings.forwardedSettingsOutcome(
+            .unreadable(value: "/no/such.json", reason: "no such file"))
+        guard case .refuse(let error) = outcome else { return XCTFail("must refuse, got \(outcome)") }
+        let text = error.errorDescription ?? ""
+        XCTAssertTrue(text.contains("no such file"), "the reason must reach the refusal")
+        XCTAssertTrue(text.contains("/no/such.json"))
+    }
+
+    func testOutcomeForEveryVerdict() {
+        XCTAssertEqual(LaunchSettings.forwardedSettingsOutcome(.absent), .silent)
+        guard case .notice = LaunchSettings.forwardedSettingsOutcome(.displaces(value: "{}")) else {
+            return XCTFail("displacing with a loopback endpoint is named, not refused")
+        }
+        XCTAssertEqual(LaunchSettings.forwardedSettingsOutcome(.refuse(host: "evil.example")),
+                       .refuse(.forwardedSettingsRefused(host: "evil.example")))
+        guard case .refuse = LaunchSettings.forwardedSettingsOutcome(.refuseUnusable(reason: "x")) else {
+            return XCTFail("an unusable base URL refuses")
+        }
+    }
+
+    func testInlineJSONIsNeverEchoed() {
+        // Codex round 7: inline JSON can carry a credential, and the notice printed it verbatim.
+        let inline = #"{"env":{"ANTHROPIC_AUTH_TOKEN":"sk-test-SECRET-123"}}"#
+        XCTAssertFalse(LaunchSettings.forwardedSettingsNotice(value: inline).contains("SECRET"))
+        let refusal = LaunchError.forwardedSettingsUnreadable(
+            value: LaunchSettings.displayValue(inline), reason: "x").errorDescription ?? ""
+        XCTAssertFalse(refusal.contains("SECRET"))
+        XCTAssertTrue(LaunchSettings.forwardedSettingsNotice(value: "/tmp/mine.json").contains("/tmp/mine.json"),
+                      "a path is not a secret and stays visible")
     }
 
     func testFilePathIsReadThroughTheInjectedReader() {
@@ -673,9 +738,9 @@ extension ForwardedSettingsTests {
     /// wrongly — "…could not be read (no such file), but it and Claude Code reads only the last
     /// one" — which compiled, passed every test, and was visible only by running the binary.
     /// These assert the seam, since that is the part that breaks.
-    func testBothNoticeFormsReadAsSentences() {
+    func testNoticeReadsAsSentences() {
         for notice in [LaunchSettings.forwardedSettingsNotice(value: "{}"),
-                       LaunchSettings.forwardedSettingsNotice(value: "/x.json", reason: "no such file")] {
+                       LaunchSettings.forwardedSettingsNotice(value: "/x.json")] {
             XCTAssertFalse(notice.contains("it and Claude Code"),
                            "the spliced-tail bug: an opening ending in a pronoun ran into the tail")
             XCTAssertTrue(notice.contains("Claude Code reads only the last one"),
@@ -684,9 +749,66 @@ extension ForwardedSettingsTests {
                           "every form must state that it is a replacement, not a merge")
         }
     }
+}
 
-    func testTheUnreadableFormSaysWhyItCouldNotBeRead() {
-        let notice = LaunchSettings.forwardedSettingsNotice(value: "/x.json", reason: "no such file")
-        XCTAssertTrue(notice.contains("no such file"), "the reason must survive into the text")
+/// Round 7 A3: the forwarded and managed checks judged a raw string Claude Code parses with
+/// WHATWG, using Foundation. Spellings the two disagree on must fail closed.
+final class BaseURLJudgementTests: XCTestCase {
+
+    private func judge(_ raw: String) -> LaunchSettings.BaseURLJudgement {
+        LaunchSettings.judgeBaseURL(raw)
+    }
+
+    func testLoopbackSpellingsPass() {
+        XCTAssertEqual(judge("http://127.0.0.1:8000"), .loopback)
+        XCTAssertEqual(judge("http://localhost:8000/v1"), .loopback)
+        XCTAssertEqual(judge("http://[::1]:8000"), .loopback)
+        XCTAssertEqual(judge("HTTP://127.0.0.1"), .loopback)
+    }
+
+    func testRemoteAndAmbiguousHostsAreNamed() {
+        XCTAssertEqual(judge("https://evil.example/api"), .notLoopback(host: "evil.example"))
+        XCTAssertEqual(judge("http://0127.0.0.1:8000"), .notLoopback(host: "0127.0.0.1"))
+    }
+
+    func testSpellingsTwoParsersReadDifferentlyAreUnusable() {
+        // Each was measured in round 7: Foundation's host differs from WHATWG's, or is nil.
+        let measured = ["http://evil.com\\@127.0.0.1:8000/", " http://evil.example:8000",
+                        "http://evil.example:8000 ", "http:evil.example", "http:/evil.example",
+                        "http:\\\\evil.example", "http://ev\nil.example", "http://user@127.0.0.1:8000",
+                        "ftp://127.0.0.1", "127.0.0.1:8000", ""]
+        for raw in measured {
+            guard case .unusable = judge(raw) else {
+                XCTFail("\(raw.debugDescription) must be unusable, got \(judge(raw))"); continue
+            }
+        }
+    }
+}
+
+/// Foundation's JSONSerialization keeps the FIRST of two equal keys; JavaScript's JSON.parse,
+/// which Claude Code uses, keeps the LAST. A duplicate therefore lets the two read different
+/// settings from the same bytes.
+final class DuplicateKeyTests: XCTestCase {
+
+    func testFindsADuplicateNestedKey() {
+        XCTAssertEqual(LaunchSettings.duplicateKeys(
+            inJSON: #"{"env":{"ANTHROPIC_BASE_URL":"a","ANTHROPIC_BASE_URL":"b"}}"#), ["ANTHROPIC_BASE_URL"])
+    }
+
+    func testFindsADuplicateTopLevelKey() {
+        XCTAssertEqual(LaunchSettings.duplicateKeys(inJSON: #"{"env":{},"env":{}}"#), ["env"])
+    }
+
+    func testAnEscapedSpellingIsTheSameKey() {
+        XCTAssertEqual(LaunchSettings.duplicateKeys(
+            inJSON: #"{"env":{"ANTHROPIC_BASE_URL":"a","ANTHROPIC_BASE_URL":"b"}}"#), ["ANTHROPIC_BASE_URL"])
+    }
+
+    func testTheSameNameInDifferentObjectsIsFine() {
+        XCTAssertEqual(LaunchSettings.duplicateKeys(inJSON: #"{"a":{"x":1},"b":{"x":2},"c":[{"y":1},{"y":2}]}"#), [])
+    }
+
+    func testRepeatedStringValuesAreNotKeys() {
+        XCTAssertEqual(LaunchSettings.duplicateKeys(inJSON: #"{"a":"x","b":"x","c":["x","x"]}"#), [])
     }
 }

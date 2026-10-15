@@ -166,8 +166,20 @@ let managedSettings = LaunchSettings.loadManagedSettings()
 // check above described an address the session will not use. We cannot override the policy;
 // we can decline to launch into it. Warning and continuing — which is what this did — left
 // the invariant broken with a notice on top.
-if case .refuse(let host) = LaunchSettings.managedBaseURLVerdict(managedSettings: managedSettings) {
+switch LaunchSettings.managedBaseURLVerdict(managedSettings: managedSettings) {
+case .proceed:
+    break
+case .refuse(let host):
     fail(LaunchError.managedBaseURLRefused(host: host))
+case .refuseUnusable(let reason):
+    fail(LaunchError.managedBaseURLUnusable(reason: reason))
+}
+let managedDuplicates = LaunchSettings.managedDuplicateKeys()
+if !managedDuplicates.isEmpty {
+    fail(LaunchError.managedBaseURLUnusable(reason: """
+        a managed settings file repeats \(managedDuplicates.joined(separator: ", ")), and this \
+        command keeps the first value while Claude Code keeps the last
+        """))
 }
 
 let managed = LaunchSettings.managedConflicts(managedSettings: managedSettings)
@@ -203,15 +215,15 @@ do {
 // ours, it replaces it whole. Refuse when it carries a non-loopback address, because the
 // loopback check above would then have verified an address the session never uses; name it
 // otherwise, because silently losing the override is what #10 was filed about.
-switch LaunchSettings.forwardedSettingsVerdict(arguments: forwarded) {
-case .absent:
+switch LaunchSettings.forwardedSettingsOutcome(
+    LaunchSettings.forwardedSettingsVerdict(arguments: forwarded))
+{
+case .silent:
     break
-case .refuse(let host):
-    fail(LaunchError.forwardedSettingsRefused(host: host))
-case .displaces(let value):
-    note("\(LauncherIdentity.name): \(LaunchSettings.forwardedSettingsNotice(value: value))")
-case .unreadable(let value, let reason):
-    note("\(LauncherIdentity.name): \(LaunchSettings.forwardedSettingsNotice(value: value, reason: reason))")
+case .notice(let text):
+    note("\(LauncherIdentity.name): \(text)")
+case .refuse(let error):
+    fail(error)
 }
 
 // exec, not spawn: this process should disappear, leaving Claude Code owning the

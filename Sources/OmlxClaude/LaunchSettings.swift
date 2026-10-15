@@ -215,9 +215,156 @@ enum LaunchSettings {
         case displaces(value: String)
         /// Theirs carries a non-loopback `ANTHROPIC_BASE_URL`.
         case refuse(host: String)
-        /// Theirs could not be read or parsed. Reported, never refused — a danger we could not
-        /// read is not a danger we may claim.
+        /// Theirs carries something this launcher and Claude Code would read differently — a
+        /// base URL two URL parsers disagree on, or a key that appears twice.
+        case refuseUnusable(reason: String)
+        /// Theirs could not be read or parsed. Since round 8 this **refuses** (see
+        /// `forwardedSettingsOutcome`): the session's endpoint is then unknown and was never
+        /// checked. #10 originally reported it and launched; that was fail-open.
         case unreadable(value: String, reason: String)
+    }
+
+    /// What the launcher does about a verdict. Kept here rather than in `main.swift` because
+    /// that file has no unit tests, and the choice between refusing and launching is the part
+    /// worth pinning.
+    enum ForwardedSettingsOutcome: Equatable {
+        case silent
+        case notice(String)
+        case refuse(LaunchError)
+    }
+
+    static func forwardedSettingsOutcome(_ verdict: ForwardedSettingsVerdict) -> ForwardedSettingsOutcome {
+        switch verdict {
+        case .absent:
+            return .silent
+        case .displaces(let value):
+            return .notice(forwardedSettingsNotice(value: value))
+        case .refuse(let host):
+            return .refuse(.forwardedSettingsRefused(host: host))
+        case .refuseUnusable(let reason):
+            return .refuse(.forwardedSettingsUnusable(reason: reason))
+        case .unreadable(let value, let reason):
+            return .refuse(.forwardedSettingsUnreadable(value: displayValue(value), reason: reason))
+        }
+    }
+
+    /// How a forwarded `--settings` value may appear in output. Inline JSON can carry a
+    /// credential (`ANTHROPIC_AUTH_TOKEN`), and the notice used to print it verbatim to stderr,
+    /// where it reaches scrollback and pasted bug reports. A path is not a secret.
+    static func displayValue(_ value: String) -> String {
+        guard value.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") else { return value }
+        return "inline JSON (\(value.count) characters, not shown: it can carry credentials)"
+    }
+
+    /// What a raw `ANTHROPIC_BASE_URL` points at, judged so that this launcher and Claude Code
+    /// cannot disagree.
+    ///
+    /// Claude Code parses the value with the WHATWG URL parser; Foundation's `URLComponents`
+    /// does not. Round 7 measured spellings where the two differ — `http://evil.com\@127.0.0.1/`
+    /// is 127.0.0.1 to Foundation and evil.com to WHATWG, and a leading space or a missing
+    /// slash gives Foundation no host at all while WHATWG repairs it to a remote one. The old
+    /// checks treated "no host" as "nothing to object to", which is fail-open.
+    ///
+    /// So anything outside the plain `http(s)://host[:port][/path]` shape is **unusable**, not
+    /// judged: whitespace, control characters, a backslash, userinfo, another scheme, or no
+    /// readable host. That rejects some strings WHATWG would accept; the cost is a refusal
+    /// with a reason, the alternative is content leaving the machine.
+    enum BaseURLJudgement: Equatable {
+        case loopback
+        case notLoopback(host: String)
+        case unusable(reason: String)
+    }
+
+    static func judgeBaseURL(_ raw: String) -> BaseURLJudgement {
+        if raw.isEmpty { return .unusable(reason: "it is empty") }
+        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        if raw.unicodeScalars.contains(where: forbidden.contains) {
+            return .unusable(reason: "it contains whitespace or a control character")
+        }
+        if raw.contains("\\") { return .unusable(reason: "it contains a backslash") }
+
+        let lowered = raw.lowercased()
+        let schemeLength: Int
+        if lowered.hasPrefix("http://") {
+            schemeLength = "http://".count
+        } else if lowered.hasPrefix("https://") {
+            schemeLength = "https://".count
+        } else {
+            return .unusable(reason: "it is not an http:// or https:// URL")
+        }
+        let authority = raw.dropFirst(schemeLength).prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        if authority.contains("@") { return .unusable(reason: "it carries a user name or password") }
+
+        guard let host = URLComponents(string: raw)?.host, !host.isEmpty else {
+            return .unusable(reason: "no host could be read from it")
+        }
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return LoopbackPolicy.classify(bare) == .loopback ? .loopback : .notLoopback(host: bare)
+    }
+
+    /// Object keys that appear more than once in the same JSON object, decoded.
+    ///
+    /// `JSONSerialization` keeps the **first** of two equal keys; JavaScript's `JSON.parse`,
+    /// which Claude Code uses, keeps the **last**. Measured in round 7: a forwarded file with two
+    /// `ANTHROPIC_BASE_URL`s was judged loopback here and connected remote there. Keys are
+    /// decoded before comparison, so `"ANTHROPIC_BASE_URL"` is the same key.
+    static func duplicateKeys(inJSON text: String) -> [String] {
+        struct Container { var isObject: Bool; var keys: Set<String> }
+        var stack: [Container] = []
+        var duplicates = Set<String>()
+        var expectingKey = false
+        let scalars = Array(text.unicodeScalars)
+        var index = 0
+        while index < scalars.count {
+            switch scalars[index] {
+            case "{":
+                stack.append(Container(isObject: true, keys: []))
+                expectingKey = true
+            case "[":
+                stack.append(Container(isObject: false, keys: []))
+                expectingKey = false
+            case "}", "]":
+                if !stack.isEmpty { stack.removeLast() }
+                expectingKey = false
+            case ",":
+                expectingKey = stack.last?.isObject ?? false
+            case ":":
+                expectingKey = false
+            case "\"":
+                var end = index + 1
+                var escaped = false
+                while end < scalars.count {
+                    let scalar = scalars[end]
+                    if escaped {
+                        escaped = false
+                    } else if scalar == "\\" {
+                        escaped = true
+                    } else if scalar == "\"" {
+                        break
+                    }
+                    end += 1
+                }
+                if expectingKey, !stack.isEmpty, end < scalars.count {
+                    var token = String.UnicodeScalarView()
+                    token.append(contentsOf: scalars[index...end])
+                    if let key = try? JSONSerialization.jsonObject(
+                        with: Data(String(token).utf8), options: .fragmentsAllowed) as? String
+                    {
+                        if stack[stack.count - 1].keys.contains(key) {
+                            duplicates.insert(key)
+                        } else {
+                            stack[stack.count - 1].keys.insert(key)
+                        }
+                    }
+                }
+                expectingKey = false
+                index = end
+            default:
+                break
+            }
+            index += 1
+        }
+        return duplicates.sorted()
     }
 
     /// The last `--settings` value in the forwarded arguments, or nil.
@@ -265,49 +412,49 @@ enum LaunchSettings {
             return .unreadable(value: value, reason: "no such file, or it could not be read")
         }
 
+        let duplicates = duplicateKeys(inJSON: text)
+        if !duplicates.isEmpty {
+            return .refuseUnusable(reason: """
+                it repeats the key \(duplicates.joined(separator: ", ")), and this command keeps \
+                the first value while Claude Code keeps the last
+                """)
+        }
+
         guard let data = text.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
             return .unreadable(value: value, reason: "not a JSON object")
         }
 
-        guard let env = parsed["env"] as? [String: Any],
-            let raw = env["ANTHROPIC_BASE_URL"] as? String,
-            let host = URLComponents(string: raw)?.host
+        guard let env = parsed["env"] as? [String: Any], let rawValue = env["ANTHROPIC_BASE_URL"]
         else { return .displaces(value: value) }
+        guard let raw = rawValue as? String else {
+            return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL is not a string")
+        }
 
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        return LoopbackPolicy.classify(bare) == .loopback
-            ? .displaces(value: value)
-            : .refuse(host: bare)
+        switch judgeBaseURL(raw) {
+        case .loopback:
+            return .displaces(value: value)
+        case .notLoopback(let host):
+            return .refuse(host: host)
+        case .unusable(let reason):
+            return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL cannot be checked: \(reason)")
+        }
     }
 
     /// What to say about a forwarded `--settings` that displaces ours. Text lives here rather
     /// than in `main.swift` for the reason CLAUDE.md records: a call site that only builds a
     /// string cannot be tested, and message-shaped bugs are the ones this repo keeps producing.
-    static func forwardedSettingsNotice(value: String, reason: String? = nil) -> String {
-        // Two complete sentences rather than a shared tail with two openings. The shared-tail
-        // version produced "…could not be read (no such file), but it and Claude Code reads
-        // only the last one" — grammatical nonsense that compiled, passed every test, and was
-        // only visible by running the binary. Structuring it so the halves cannot be spliced
-        // wrongly is cheaper than remembering to re-read both.
-        let lead: String
-        if let reason {
-            lead = """
-                a --settings you passed could not be read (\(reason)). It still lands after this \
-                launch's own, and Claude Code reads only the last one.
-                """
-        } else {
-            lead = """
-                a --settings you passed lands after this launch's own, and Claude Code reads only \
-                the last one.
-                """
-        }
-        return """
-            \(lead) It therefore replaces this launch's entire override, not just the keys it \
-            names. Everything goes with it: \(overrideKeyNames.joined(separator: ", ")). If you \
-            want both, merge them into the file you pass. Value: \(value)
-            """
+    ///
+    /// One form only since round 8: an unreadable `--settings` is refused, not noticed, so the
+    /// two-opening version (and its spliced-tail bug) has nothing left to splice.
+    static func forwardedSettingsNotice(value: String) -> String {
+        """
+        a --settings you passed lands after this launch's own, and Claude Code reads only the \
+        last one. It therefore replaces this launch's entire override, not just the keys it \
+        names. Everything goes with it: \(overrideKeyNames.joined(separator: ", ")). If you \
+        want both, merge them into the file you pass. Value: \(displayValue(value))
+        """
     }
 
     /// The keys a forwarded `--settings` would displace. Derived from the real payload rather
@@ -473,16 +620,33 @@ enum LaunchSettings {
     enum ManagedBaseURLVerdict: Equatable {
         case proceed
         case refuse(host: String)
+        /// A value this command and Claude Code could read differently (`judgeBaseURL`). The
+        /// round-6 version returned `.proceed` whenever Foundation found no host — fail-open on
+        /// exactly the spellings WHATWG repairs into a remote address.
+        case refuseUnusable(reason: String)
     }
 
     static func managedBaseURLVerdict(managedSettings: [String: Any]) -> ManagedBaseURLVerdict {
         guard let env = managedSettings["env"] as? [String: Any],
-            let raw = env["ANTHROPIC_BASE_URL"] as? String,
-            let host = URLComponents(string: raw)?.host
+            let rawValue = env["ANTHROPIC_BASE_URL"]
         else { return .proceed }
+        guard let raw = rawValue as? String else { return .refuseUnusable(reason: "it is not a string") }
 
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        return LoopbackPolicy.classify(bare) == .loopback ? .proceed : .refuse(host: bare)
+        switch judgeBaseURL(raw) {
+        case .loopback: return .proceed
+        case .notLoopback(let host): return .refuse(host: host)
+        case .unusable(let reason): return .refuseUnusable(reason: reason)
+        }
+    }
+
+    /// Keys repeated within one object in any managed settings file. The parse below keeps the
+    /// first value and Claude Code keeps the last, so a repeated key in policy is a value this
+    /// command cannot vouch for.
+    static func managedDuplicateKeys(paths: [URL] = managedScopePaths()) -> [String] {
+        paths.flatMap { path -> [String] in
+            guard let text = try? String(contentsOf: path, encoding: .utf8) else { return [] }
+            return duplicateKeys(inJSON: text)
+        }.sorted()
     }
 
     /// Reads the managed scope alone, without merging it into anything.
@@ -523,7 +687,10 @@ enum LaunchError: LocalizedError, Equatable {
     case nonLoopbackRefused(host: String, url: String)
     case ambiguousAddress(host: String)
     case managedBaseURLRefused(host: String)
+    case managedBaseURLUnusable(reason: String)
     case forwardedSettingsRefused(host: String)
+    case forwardedSettingsUnusable(reason: String)
+    case forwardedSettingsUnreadable(value: String, reason: String)
     case serverUnreachable(url: String)
     case serverRequiresAuth(url: String)
     case credentialRejected(url: String)
@@ -573,6 +740,28 @@ enum LaunchError: LocalizedError, Equatable {
                 so it declines rather than launching and warning.
                 Ask whoever manages this Mac to remove that key, or use plain `claude` if you
                 intend to talk to the managed endpoint.
+                """
+        case .managedBaseURLUnusable(let reason):
+            return """
+                Refusing to launch: managed (MDM/policy) settings on this Mac carry an
+                ANTHROPIC_BASE_URL this command cannot check (\(reason)).
+                Managed settings outrank the --settings this command passes, so Claude Code
+                would decide where the session goes, and this command cannot tell where that is.
+                It declines rather than launching unchecked. Ask whoever manages this Mac to
+                correct the value.
+                """
+        case .forwardedSettingsUnusable(let reason):
+            return """
+                a --settings you passed cannot be checked: \(reason). Claude Code reads only the \
+                LAST --settings, and yours comes after this launch's, so it would decide where \
+                the session goes. Refusing rather than launching unchecked. Fix the value, or \
+                merge what you need into one well-formed settings file.
+                """
+        case .forwardedSettingsUnreadable(let value, let reason):
+            return """
+                a --settings you passed (\(value)) could not be read: \(reason). Claude Code reads \
+                only the LAST --settings and would read this one itself, so the address the \
+                session uses was never checked. Refusing rather than launching unchecked.
                 """
         case .forwardedSettingsRefused(let host):
             return """
