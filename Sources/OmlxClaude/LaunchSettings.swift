@@ -125,6 +125,46 @@ enum LaunchSettings {
         environment["OMLX_ALLOW_AUTO_MODE"] == "1"
     }
 
+    /// The option tokens Claude Code itself will parse, in the order it sees them.
+    ///
+    /// `omlx launch` splits its argv at the first `--` **before** argparse runs and forwards
+    /// the tail to Claude Code unchanged; tokens before the separator that oMLX does not
+    /// recognise are forwarded too, ahead of that tail (oMLX 0.7.0 `cli.py`). So the argv
+    /// Claude Code receives is: the pre-separator tokens oMLX did not consume, then every
+    /// post-separator token. Claude Code stops reading options at *its* first `--`, which is
+    /// the second one in what the operator typed.
+    ///
+    /// Until round 8 both scanners stopped at the operator's first `--`, which is exactly
+    /// where oMLX starts handing tokens to Claude Code — so `omlx-claude -- --settings '{…}'`
+    /// displaced the override with no refusal and no notice (round-7 A2, #11 FU-4).
+    static func claudeCodeOptionTokens(forwarded arguments: [String]) -> [String] {
+        var beforeSeparator: [String] = []
+        var afterSeparator: [String] = []
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument == "--" {
+                afterSeparator = Array(arguments[(index + 1)...])
+                break
+            }
+            let (option, inlineValue) = ProbeTarget.matchOption(argument)
+            if let option {
+                // oMLX consumes its own option, and its value unless it is a flag or inline.
+                if inlineValue == nil, !ProbeTarget.omlxFlagOptions.contains(option),
+                    index + 1 < arguments.count, ProbeTarget.looksLikeValue(arguments[index + 1])
+                {
+                    index += 1
+                }
+            } else {
+                beforeSeparator.append(argument)
+            }
+            index += 1
+        }
+        let claudeArgv = beforeSeparator + afterSeparator
+        if let end = claudeArgv.firstIndex(of: "--") { return Array(claudeArgv[..<end]) }
+        return claudeArgv
+    }
+
     /// Whether the forwarded arguments ask for auto mode outright.
     ///
     /// `disableAutoMode` downgrades such a session to `default` without saying so, and an
@@ -134,16 +174,16 @@ enum LaunchSettings {
     /// **`ProbeTarget.value` cannot be reused here**, though it looks like the right tool.
     /// It resolves tokens through `matchOption`, which only recognizes `omlxOptions`;
     /// `--permission-mode` belongs to Claude Code, so that scanner would return nil for it
-    /// forever — a detector that can never fire. The discipline is shared, the mechanism is
-    /// not: stop at `--`, accept the `=` form, last occurrence wins. Matching is exact,
-    /// because Claude Code's parser does not take argparse-style prefixes and inventing that
-    /// would report a flag the operator never passed.
-    static func deliberateAutoModeRequested(arguments: [String]) -> Bool {
+    /// forever — a detector that can never fire. It scans `claudeCodeOptionTokens`: accept the
+    /// `=` form, last occurrence wins. Matching is exact, because Claude Code's parser does
+    /// not take argparse-style prefixes and inventing that would report a flag the operator
+    /// never passed.
+    static func deliberateAutoModeRequested(arguments forwarded: [String]) -> Bool {
+        let arguments = claudeCodeOptionTokens(forwarded: forwarded)
         var requested = false
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
-            if argument == "--" { break }
 
             if argument == "--permission-mode", index + 1 < arguments.count {
                 requested = arguments[index + 1] == "auto"
@@ -184,14 +224,15 @@ enum LaunchSettings {
     ///
     /// Matching is **exact**, for the reason `deliberateAutoModeRequested` already records:
     /// `--settings` belongs to Claude Code, whose parser takes no argparse-style prefixes, so
-    /// accepting `--sett` would report a flag nobody passed. Stops at `--`; last occurrence wins,
-    /// which mirrors what Claude Code itself does.
-    static func forwardedSettingsValue(arguments: [String]) -> String? {
+    /// accepting `--sett` would report a flag nobody passed. Scans `claudeCodeOptionTokens` —
+    /// the argv Claude Code actually receives, including what follows oMLX's `--`; last
+    /// occurrence wins, which mirrors what Claude Code itself does.
+    static func forwardedSettingsValue(arguments forwarded: [String]) -> String? {
+        let arguments = claudeCodeOptionTokens(forwarded: forwarded)
         var found: String?
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
-            if argument == "--" { break }
 
             if argument == "--settings", index + 1 < arguments.count {
                 found = arguments[index + 1]

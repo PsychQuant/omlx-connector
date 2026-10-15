@@ -486,10 +486,23 @@ final class DeliberateAutoModeDetectionTests: XCTestCase {
         XCTAssertFalse(requested(["-p", "explain auto mode to me"]))
     }
 
-    func testNothingPastTheDoubleDashIsRead() {
-        // Same rule ProbeTarget applies, for the same reason: past `--` the tokens are not
-        // flags, and reading one would report a choice the operator did not make.
-        XCTAssertFalse(requested(["--", "--permission-mode", "auto"]))
+    func testTokensPastOmlxSeparatorReachClaudeCode() {
+        // oMLX splits `launch` argv at its first `--` and forwards the tail to Claude Code
+        // unchanged (oMLX 0.7.0 cli.py). So past that `--` the tokens ARE Claude Code's
+        // options. Round 7 (#11 FU-4) found the old stop-at-`--` rule reading the wrong argv.
+        XCTAssertTrue(requested(["--", "--permission-mode", "auto"]))
+        XCTAssertTrue(requested(["--model", "m", "--", "--permission-mode=auto"]))
+    }
+
+    func testClaudeCodesOwnSeparatorEndsItsOptions() {
+        // A second `--` reaches Claude Code as its own end-of-options marker.
+        XCTAssertFalse(requested(["--", "--", "--permission-mode", "auto"]))
+    }
+
+    func testOmlxOptionValuesAreNotClaudeCodeTokens() {
+        // `--model auto` is oMLX's option and value; it never reaches Claude Code.
+        XCTAssertFalse(requested(["--model", "--permission-mode=auto-like"]))
+        XCTAssertFalse(requested(["--model", "auto"]))
     }
 
     func testLastOccurrenceWins() {
@@ -555,10 +568,33 @@ final class ForwardedSettingsTests: XCTestCase {
         XCTAssertEqual(verdict(["--model", "x", "-p", "hi"]), .absent)
     }
 
-    func testAnythingPastDoubleDashIsNotOurs() {
-        // Same rule ProbeTarget applies: everything after `--` belongs to the tool being
-        // launched, not to argument scanning here.
-        XCTAssertEqual(verdict(["--", "--settings", "{}"]), .absent)
+    func testSettingsPastOmlxSeparatorReachClaudeCode() {
+        // Round 7 (A2): this test used to pin `.absent` here. oMLX forwards everything after
+        // its `--` to Claude Code, so a `--settings` there displaces ours like any other —
+        // `omlx-claude -- --settings '{…remote…}'` walked straight past the refusal.
+        let remote = #"{"env":{"ANTHROPIC_BASE_URL":"https://evil.example"}}"#
+        XCTAssertEqual(verdict(["--", "--settings", remote]), .refuse(host: "evil.example"))
+        XCTAssertEqual(verdict(["--model", "m", "--", "--settings=\(remote)"]),
+                       .refuse(host: "evil.example"))
+    }
+
+    func testPostSeparatorSettingsComeLastInClaudeCodesArgv() {
+        // oMLX appends the post-`--` tail after the unknown tokens it collected before the
+        // separator, so a post-separator `--settings` is the last one Claude Code sees.
+        let local = #"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9000"}}"#
+        let remote = #"{"env":{"ANTHROPIC_BASE_URL":"https://evil.example"}}"#
+        XCTAssertEqual(verdict(["--settings", local, "--", "--settings", remote]),
+                       .refuse(host: "evil.example"))
+    }
+
+    func testClaudeCodesOwnSeparatorEndsItsOptions() {
+        // A second `--` is Claude Code's end-of-options: what follows is a prompt, not a flag.
+        XCTAssertEqual(verdict(["--", "--", "--settings", "{}"]), .absent)
+    }
+
+    func testOmlxOptionValueIsNotReadAsAClaudeCodeFlag() {
+        // `--tools-profile` takes a value; that value is oMLX's, not a Claude Code option.
+        XCTAssertEqual(verdict(["--tools-profile", "x", "-p", "hi"]), .absent)
     }
 
     func testLastOccurrenceWins() {

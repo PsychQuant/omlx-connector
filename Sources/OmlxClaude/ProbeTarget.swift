@@ -240,7 +240,7 @@ enum ProbeTarget {
     /// Mirrors argparse's rule, negative numbers included: `--port -1` binds `-1` as the
     /// value, which we then refuse on range. Treating it as "no value given" would
     /// silently fall back to the default port.
-    private static func looksLikeValue(_ token: String) -> Bool {
+    static func looksLikeValue(_ token: String) -> Bool {
         if token.isEmpty { return false }
         if !token.hasPrefix("-") { return true }
         return token.range(of: #"^-\d+(\.\d+)?$"#, options: .regularExpression) != nil
