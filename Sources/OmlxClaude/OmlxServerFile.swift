@@ -1,0 +1,112 @@
+import Foundation
+
+/// oMLX's own record of where it serves: `server.host` / `server.port` in its settings.json.
+///
+/// `omlx launch` reads this file when neither a flag nor `OMLX_HOST` / `OMLX_PORT` names the
+/// address (oMLX 0.7.0, `settings.py` GlobalSettings.load). A launcher that skipped it checked
+/// 127.0.0.1:8000 while oMLX connected wherever the file said (round 7, A4).
+///
+/// The file is read by Python's `json`, which accepts what JSONSerialization rejects (NaN,
+/// `1e400`, lone surrogate escapes) and keeps the last of two equal keys where JSONSerialization
+/// keeps the first. A file this command cannot read the way Python does is reported as
+/// `uncheckable`, never treated as empty — the lesson of the 2026-10-15 security review.
+extension ProbeTarget {
+
+    enum OmlxServerFile: Equatable {
+        /// No file, or one neither parser gets anything from: oMLX uses its defaults.
+        case absent
+        /// What the file sets; nil where it sets nothing.
+        case values(host: String?, port: Int?)
+        case uncheckable(path: String, reason: String)
+    }
+
+    /// Where oMLX looks: `OMLX_BASE_PATH`, then the macOS app's bootstrap file, then `~/.omlx`
+    /// (`settings.py` resolve_default_base_path).
+    static func omlxSettingsPath(environment: [String: String], home: URL, bootstrap: String?) -> URL {
+        func expand(_ raw: String) -> URL {
+            if raw == "~" { return home }
+            if raw.hasPrefix("~/") { return home.appendingPathComponent(String(raw.dropFirst(2))) }
+            return URL(fileURLWithPath: raw)
+        }
+        // Python tests the variable for truthiness and does not strip it; the bootstrap file
+        // is stripped.
+        if let raw = environment["OMLX_BASE_PATH"], !raw.isEmpty {
+            return expand(raw).appendingPathComponent("settings.json")
+        }
+        if let raw = bootstrap?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return expand(raw).appendingPathComponent("settings.json")
+        }
+        return home.appendingPathComponent(".omlx/settings.json")
+    }
+
+    static func readOmlxServerFile(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> OmlxServerFile {
+        // Python's Path.home() prefers $HOME.
+        let homePath = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
+        let home = URL(fileURLWithPath: homePath)
+        let bootstrap = try? String(
+            contentsOf: home.appendingPathComponent("Library/Application Support/oMLX/base-path"),
+            encoding: .utf8)
+        let path = omlxSettingsPath(environment: environment, home: home, bootstrap: bootstrap)
+
+        // oMLX logs an OSError and carries on with its defaults; so does this.
+        guard let data = try? Data(contentsOf: path) else { return .absent }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return .uncheckable(path: path.path, reason: "it is not UTF-8")
+        }
+        return parseOmlxServerFile(text, path: path.path)
+    }
+
+    /// `ServerSettings.from_dict`, for the two keys that decide the address.
+    static func parseOmlxServerFile(_ text: String, path: String) -> OmlxServerFile {
+        func uncheckable(_ reason: String) -> OmlxServerFile { .uncheckable(path: path, reason: reason) }
+
+        // Python's json rejects a blank file too, and oMLX then falls back to its defaults.
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .absent }
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
+            return uncheckable("it could not be parsed here, though Python's json may accept it")
+        }
+        let addressKeys: Set<String> = ["server", "host", "bind_address", "port"]
+        let repeated = LaunchSettings.duplicateKeys(inJSON: text).filter(addressKeys.contains)
+        if !repeated.isEmpty {
+            return uncheckable("""
+                it repeats \(repeated.joined(separator: ", ")), and Python keeps the last value \
+                while this command keeps the first
+                """)
+        }
+        guard let root = object as? [String: Any] else { return uncheckable("its top level is not an object") }
+        guard let rawServer = root["server"] else { return .values(host: nil, port: nil) }
+        guard let server = rawServer as? [String: Any] else { return uncheckable("its server entry is not an object") }
+
+        // `data.get("host", data.get("bind_address", ...))`: a present host wins even when null.
+        var host: String?
+        if let rawHost = server["host"] ?? server["bind_address"] {
+            if let text = rawHost as? String {
+                host = text
+            } else if let list = rawHost as? [String] {
+                host = list.joined(separator: ", ")
+            } else {
+                return uncheckable("its server host is neither a string nor a list of strings")
+            }
+        }
+
+        // Python formats the port into the URL as it finds it, so an integer and a string of
+        // digits both work there; a bool, a float or null would not.
+        var port: Int?
+        if let rawPort = server["port"] {
+            if let number = rawPort as? NSNumber,
+                ["q", "l", "i", "s", "Q", "L", "I", "S"].contains(String(cString: number.objCType))
+            {
+                port = number.intValue
+            } else if let text = rawPort as? String, !text.isEmpty,
+                text.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }), let parsed = Int(text)
+            {
+                port = parsed
+            } else {
+                return uncheckable("its server port is not a whole number")
+            }
+        }
+        return .values(host: host, port: port)
+    }
+}

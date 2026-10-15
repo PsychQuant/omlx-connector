@@ -33,8 +33,8 @@ enum LauncherIdentity {
 
           --model      selects the *oMLX* model to serve, which oMLX then maps onto
                        Claude Code's tiers. This is not `claude --model`.
-          --host       oMLX server host      (default: \(ProbeTarget.defaultHost))
-          --port       oMLX server port      (default: \(ProbeTarget.defaultPort))
+          --host       oMLX server host      (default: see ENVIRONMENT)
+          --port       oMLX server port      (default: see ENVIRONMENT)
           --api-key    oMLX server API key
           --opus / --sonnet / --haiku        per-tier model overrides
           --cross-session                    see `omlx launch --help`
@@ -51,10 +51,16 @@ enum LauncherIdentity {
         take that decision back.
 
         ENVIRONMENT
-          OMLX_URL     Base URL used for the pre-launch reachability check
-                       (default: http://\(ProbeTarget.defaultHost):\(ProbeTarget.defaultPort)).
-                       Its scheme and path are preserved; --host / --port override
-                       only the parts they name.
+        The server address is worked out the way `omlx launch` works it out, so the
+        address checked here is the one oMLX connects to: --host / --port, then
+        OMLX_URL, then OMLX_HOST / OMLX_PORT, then server.host / server.port in oMLX's
+        settings.json, then \(ProbeTarget.defaultHost):\(ProbeTarget.defaultPort). A comma list
+        connects to its first entry, and a wildcard bind (0.0.0.0, ::) to \(ProbeTarget.defaultHost).
+
+          OMLX_URL     http://host:port. oMLX does not read this variable, so it is
+                       handed to `omlx launch` as --host / --port; flags you pass
+                       override the part they name. https, a path, a query or
+                       credentials are refused — omlx launch could not use them.
           OMLX_TOKEN   Auth token for the oMLX server. --api-key outranks it. With
                        neither, no credential is asserted and oMLX's own configured
                        key is left in force.
@@ -82,27 +88,32 @@ enum LauncherIdentity {
         does not guarantee it stays off (issue #10).
 
         THE LOOPBACK GATE
-        A non-loopback --host or OMLX_URL is refused unless OMLX_ALLOW_REMOTE=1. This
+        A non-loopback address — from any of the sources above — is refused unless
+        OMLX_ALLOW_REMOTE=1. So is one this command cannot read the way oMLX does: an
+        OMLX_PORT Python might parse differently, or a settings.json it cannot parse. This
         is not caution about the preflight: the address resolved here is written into
         ANTHROPIC_BASE_URL through --settings, which outranks every settings file you
         write, so a remote one takes the entire session and the API token with it. The
         MCP server applies the same rule to the same policy. Set OMLX_ALLOW_REMOTE=1
         only for an oMLX instance on a machine you own.
 
-        One scope beats --settings: managed (MDM / policy) settings. If your Mac is
-        managed and policy sets ANTHROPIC_BASE_URL, that wins over everything here. The
-        managed files are read separately and any such key is named at launch — but it
-        cannot be overridden, so on a managed Mac the address checked above may not be
-        the address the session uses.
+        One scope beats --settings: managed (MDM / policy) settings, which this command
+        cannot override. It refuses to launch when policy sets ANTHROPIC_BASE_URL off
+        this machine, turns on a cloud provider switch (CLAUDE_CODE_USE_BEDROCK and its
+        siblings, which this launch otherwise asserts off), or cannot be read the way
+        Claude Code reads it. Other keys policy sets are named at launch.
 
         IF YOU PASS YOUR OWN --settings
         Claude Code reads only the LAST one and discards the rest — it does not merge
         them. Yours is forwarded after this launch's, so yours replaces the whole
         override, not just the keys it names: the base URL, the credential, the
-        timeout, disableAutoMode, all of it. This launch says so when it sees one, and
-        refuses outright if yours sets a non-loopback ANTHROPIC_BASE_URL — otherwise
-        the loopback check would have verified an address the session never uses. To
-        keep both, merge this launch's keys into the file you pass. See issue #10.
+        timeout, disableAutoMode, all of it. This launch says so when it sees one. It
+        refuses outright when the session would then leave this machine: yours sets a
+        non-loopback ANTHROPIC_BASE_URL or turns on a provider switch, or yours is silent
+        and your own Claude Code settings (or, for the switches, the environment) do —
+        or any of these cannot be read the way Claude Code reads them. Otherwise the
+        loopback check would have verified an address the session never uses. To keep
+        both, merge this launch's keys into the file you pass. See issue #10.
 
         ON CLAUDE_CODE_DISABLE_1M_CONTEXT
         This launch sets it, and you should not read that as bounding your context.

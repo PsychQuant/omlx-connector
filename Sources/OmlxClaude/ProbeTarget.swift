@@ -55,63 +55,107 @@ enum ProbeTarget {
     /// exists for tests and for callers that have already decided about remoteness.
     static func resolve(
         arguments: [String],
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        serverFile: (() -> OmlxServerFile)? = nil
     ) -> URL? {
-        guard case .success(let url) = resolveChecked(arguments: arguments, environment: environment)
+        guard case .success(let url) = resolveChecked(
+            arguments: arguments, environment: environment, serverFile: serverFile)
         else { return nil }
         return url
     }
 
-    /// Base URL, refusing a non-loopback target unless the operator opted in.
+    /// The address `omlx launch` will connect to, refusing a non-loopback one unless the
+    /// operator opted in.
     ///
-    /// Resolution order, weakest first: the built-in default, `OMLX_URL`, then the flags.
-    /// Each step overrides **only what it names** — a `--port` does not reset the scheme,
-    /// and `OMLX_URL`'s path survives into the result.
+    /// Resolved the way oMLX 0.7.0 resolves it (`cli.py` launch_command), strongest first:
+    /// `--host` / `--port`; then `OMLX_URL`, which oMLX never reads and which
+    /// `omlxLaunchArguments` therefore hands it as flags; then `OMLX_HOST` / `OMLX_PORT`; then
+    /// `server.host` / `server.port` in oMLX's settings.json; then 127.0.0.1:8000. An empty
+    /// value at any step is no value, as Python's `or` makes it. oMLX connects to the first
+    /// entry of a comma list, and to 127.0.0.1 for a wildcard bind.
+    ///
+    /// Round 7 found the launcher reading only `OMLX_URL` and the flags, so `OMLX_PORT=8100`
+    /// had this check :8000 and assert :8000 while oMLX served :8100.
     ///
     /// The loopback check is the same `LoopbackPolicy` the MCP server uses. `omlx-claude`
     /// originally shipped without one, which four reviewers independently reported: the
     /// launcher would resolve any `OMLX_URL` and assert it into `ANTHROPIC_BASE_URL`,
     /// sending a whole session and its bearer token wherever that pointed.
+    ///
+    /// `serverFile` is read only when the earlier steps leave host or port open; nil reads
+    /// the real file.
     static func resolveChecked(
         arguments: [String],
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        serverFile: (() -> OmlxServerFile)? = nil
     ) -> Result<URL, LaunchError> {
-        var components = URLComponents()
-        components.scheme = "http"
-        components.host = defaultHost
-        components.port = defaultPort
-
-        if let raw = environment["OMLX_URL"] {
-            guard let parsed = URLComponents(string: raw), parsed.host != nil,
-                parsed.scheme != nil
-            else {
-                // Silently falling back to the default would point us at a different
-                // server than the operator asked for, which is the failure class this
-                // type exists to prevent.
-                return .failure(
-                    .unusableAddress(detail: "OMLX_URL is not a usable base URL: \(raw)"))
-            }
-            components = parsed
-        }
-
-        if let flagHost = value(of: "--host", in: arguments) {
-            components.host = flagHost
-        }
-        if let flagPort = value(of: "--port", in: arguments) {
+        var host = nonEmpty(value(of: "--host", in: arguments))
+        var port: Int?
+        if let flagPort = nonEmpty(value(of: "--port", in: arguments)) {
             guard let parsed = Int(flagPort), (1...65535).contains(parsed) else {
                 return .failure(.unusableAddress(detail: "--port must be 1-65535, got \(flagPort)"))
             }
-            components.port = parsed
+            port = parsed
         }
 
-        guard let rawHost = components.host, !rawHost.isEmpty else {
-            return .failure(.unusableAddress(detail: "No host to connect to."))
+        switch omlxURLAddress(environment: environment) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let address?):
+            host = host ?? address.host
+            port = port ?? address.port
+        case .success(nil):
+            break
         }
+
+        if host == nil { host = nonEmpty(environment["OMLX_HOST"]) }
+        if port == nil, let raw = nonEmpty(environment["OMLX_PORT"]) {
+            // Python's int() also takes "8_100" and non-ASCII digits; refuse what this might
+            // read differently rather than guess which port oMLX will use.
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }),
+                let parsed = Int(trimmed), (1...65535).contains(parsed)
+            else {
+                return .failure(.unusableAddress(detail: """
+                    OMLX_PORT must be a plain port number 1-65535, got \(raw)
+                    """))
+            }
+            port = parsed
+        }
+
+        if host == nil || port == nil {
+            switch (serverFile ?? { readOmlxServerFile(environment: environment) })() {
+            case .absent:
+                break
+            case .values(let fileHost, let filePort):
+                host = host ?? fileHost
+                if port == nil, let filePort {
+                    guard (1...65535).contains(filePort) else {
+                        return .failure(.unusableAddress(detail: """
+                            oMLX's settings.json sets server.port to \(filePort), which is not 1-65535
+                            """))
+                    }
+                    port = filePort
+                }
+            case .uncheckable(let path, let reason):
+                return .failure(.unusableAddress(detail: """
+                    oMLX's settings file \(path) decides the address omlx launch connects to, and \
+                    it cannot be checked: \(reason). Fix the file, or name the address with \
+                    --host and --port.
+                    """))
+            }
+        }
+
+        var components = URLComponents()
+        components.scheme = "http"
+        components.port = port ?? defaultPort
+        let rawHost = connectHost(host ?? defaultHost)
 
         // Bracket IPv6 literals, and *only* those. Round 1 bracketed anything containing
         // a colon, which turned `--host evil.com:9999` into a usable-looking
         // `http://[evil.com:9999]:8000` and made the unusable-address error unreachable.
         let bare = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        components.host = bare
         if bare.contains(":") {
             guard isIPv6Literal(bare) else {
                 return .failure(.unusableAddress(detail: "'\(rawHost)' is not a valid host."))
@@ -142,6 +186,81 @@ enum ProbeTarget {
         return .success(url)
     }
 
+    /// An empty value is no value: oMLX's `args.host or settings.server.host` skips it.
+    static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// What `omlx launch` connects to for a bind address: the first non-empty entry of a comma
+    /// list, with a wildcard (`0.0.0.0`, `::`, or nothing) replaced by 127.0.0.1.
+    static func connectHost(_ host: String) -> String {
+        let first = host.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        return ["", "0.0.0.0", "::"].contains(first) ? defaultHost : first
+    }
+
+    /// `OMLX_URL` as the host and port `omlx launch` can be given, or nil when it is unset.
+    ///
+    /// oMLX builds `http://host:port` itself, so anything else in the URL — https, a path, a
+    /// query, credentials — would be checked here and dropped there. That is refused, not
+    /// downgraded. A URL without a port means port 80, as it does to every other client.
+    static func omlxURLAddress(
+        environment: [String: String]
+    ) -> Result<(host: String, port: Int)?, LaunchError> {
+        guard let raw = environment["OMLX_URL"] else { return .success(nil) }
+        guard let parsed = URLComponents(string: raw), let scheme = parsed.scheme?.lowercased(),
+            let host = parsed.host, !host.isEmpty
+        else {
+            // Silently falling back to the default would point us at a different server than
+            // the operator asked for, which is the failure class this type exists to prevent.
+            return .failure(.unusableAddress(detail: "OMLX_URL is not a usable base URL: \(raw)"))
+        }
+        guard scheme == "http" else {
+            return .failure(.unusableAddress(detail: """
+                OMLX_URL must be http://host:port — omlx launch connects over plain http and \
+                cannot be told otherwise, got \(raw)
+                """))
+        }
+        guard parsed.user == nil, parsed.password == nil, parsed.query == nil, parsed.fragment == nil,
+            parsed.path.isEmpty || parsed.path == "/"
+        else {
+            return .failure(.unusableAddress(detail: """
+                OMLX_URL must be http://host:port — omlx launch takes only a host and a port, and \
+                this carries more: \(raw)
+                """))
+        }
+        let port = parsed.port ?? 80
+        guard (1...65535).contains(port) else {
+            return .failure(.unusableAddress(detail: "OMLX_URL's port must be 1-65535, got \(port)"))
+        }
+        return .success((host: host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), port: port))
+    }
+
+    /// `--host` / `--port` for `omlx launch`, carrying `OMLX_URL` where the operator's own flags
+    /// leave it open. oMLX does not read `OMLX_URL`, so without these the address this command
+    /// checked and the one oMLX connected to were different variables.
+    static func omlxLaunchArguments(
+        arguments: [String],
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String] {
+        guard case .success(let address?) = omlxURLAddress(environment: environment) else { return [] }
+        var extra: [String] = []
+        if nonEmpty(value(of: "--host", in: arguments)) == nil { extra += ["--host", address.host] }
+        if nonEmpty(value(of: "--port", in: arguments)) == nil { extra += ["--port", String(address.port)] }
+        return extra
+    }
+
+    /// The arguments after `omlx launch claude --settings …`: the operator's, with `extra`
+    /// placed before the first `--` (past it, oMLX hands tokens to Claude Code) and after
+    /// everything else (argparse keeps the last occurrence, so an empty `--host ""` of theirs
+    /// cannot undo the address this command checked).
+    static func launchArguments(forwarded: [String], extra: [String]) -> [String] {
+        let split = forwarded.firstIndex(of: "--") ?? forwarded.endIndex
+        return Array(forwarded[..<split]) + extra + Array(forwarded[split...])
+    }
+
     /// Whether a string is an IPv6 address literal, optionally carrying a zone id.
     ///
     /// Uses the system resolver rather than a regex: getting this wrong in the lenient
@@ -166,7 +285,7 @@ enum ProbeTarget {
         arguments: [String],
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> AuthToken {
-        if let flag = value(of: "--api-key", in: arguments) { return .known(flag) }
+        if let flag = nonEmpty(value(of: "--api-key", in: arguments)) { return .known(flag) }
         // A whitespace-only token is not a credential; treating it as `.known` would
         // assert garbage at the highest precedence *and* suppress the warning that
         // should have fired for not knowing.
@@ -196,8 +315,10 @@ enum ProbeTarget {
 
             let (matched, inlineValue) = matchOption(argument)
             if matched == flag {
+                // An empty value counts: argparse binds it and keeps the last occurrence.
+                // Callers that mean "set" go through `nonEmpty`.
                 if let inlineValue {
-                    if !inlineValue.isEmpty { found = inlineValue }
+                    found = inlineValue
                 } else if index + 1 < arguments.count, looksLikeValue(arguments[index + 1]) {
                     found = arguments[index + 1]
                     index += 1
@@ -241,7 +362,8 @@ enum ProbeTarget {
     /// value, which we then refuse on range. Treating it as "no value given" would
     /// silently fall back to the default port.
     static func looksLikeValue(_ token: String) -> Bool {
-        if token.isEmpty { return false }
+        // argparse takes an empty string as a value, not as "no value".
+        if token.isEmpty { return true }
         if !token.hasPrefix("-") { return true }
         return token.range(of: #"^-\d+(\.\d+)?$"#, options: .regularExpression) != nil
     }

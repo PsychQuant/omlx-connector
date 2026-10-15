@@ -242,7 +242,10 @@ case .refuse(let error):
 
 // exec, not spawn: this process should disappear, leaving Claude Code owning the
 // terminal, the signals and the exit status.
-let argv = ["omlx", "launch", "claude", "--settings", settings] + forwarded
+// OMLX_URL reaches oMLX as flags, since oMLX does not read it; see ProbeTarget.omlxLaunchArguments.
+let argv = ["omlx", "launch", "claude", "--settings", settings]
+    + ProbeTarget.launchArguments(
+        forwarded: forwarded, extra: ProbeTarget.omlxLaunchArguments(arguments: forwarded))
 var cargs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) }
 cargs.append(nil)
 execvp("omlx", &cargs)

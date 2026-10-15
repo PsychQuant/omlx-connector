@@ -52,8 +52,13 @@ final class ProbeTargetFlagScanTests: XCTestCase {
         XCTAssertNil(ProbeTarget.value(of: "--host", in: ["--host"]))
     }
 
-    func testEmptyValueIsRejectedRatherThanAccepted() {
-        XCTAssertNil(ProbeTarget.value(of: "--host", in: ["--host="]))
+    func testEmptyValueIsReadLikeArgparse() {
+        // Round 8 (A4): this used to pin nil. argparse binds an empty value and keeps the last
+        // occurrence, so `--host 10.0.0.5 --host=` leaves oMLX with "" — which its
+        // `args.host or settings.server.host` then skips. Returning the earlier "10.0.0.5"
+        // checked an address oMLX would not use. Resolution treats "" as absent.
+        XCTAssertEqual(ProbeTarget.value(of: "--host", in: ["--host="]), "")
+        XCTAssertEqual(ProbeTarget.value(of: "--host", in: ["--host", "10.0.0.5", "--host", ""]), "")
     }
 }
 
@@ -71,7 +76,7 @@ final class ProbeTargetResolveTests: XCTestCase {
     private func resolve(_ args: [String], _ env: [String: String] = [:]) -> URL? {
         var environment = env
         environment["OMLX_ALLOW_REMOTE"] = "1"
-        return ProbeTarget.resolve(arguments: args, environment: environment)
+        return ProbeTarget.resolve(arguments: args, environment: environment, serverFile: { .absent })
     }
 
     func testDefault() {
@@ -84,21 +89,20 @@ final class ProbeTargetResolveTests: XCTestCase {
             "http://192.168.1.9:8001")
     }
 
-    func testOmlxUrlKeepsItsSchemeAndPath() {
-        // Regression pinned: `https://server.example:8443/api` used to come back as
-        // `http://server.example:8443` — TLS downgraded, path discarded — and that
-        // result was then written into ANTHROPIC_BASE_URL.
-        XCTAssertEqual(
-            resolve([], ["OMLX_URL": "https://server.example:8443/api"])?.absoluteString,
-            "https://server.example:8443/api")
+    func testOmlxUrlWithASchemeOrPathOmlxCannotUseIsRefused() {
+        // Round 8 (A4): this used to pin `https://server.example:8443/api` being kept whole.
+        // That kept it whole on this side only: `omlx launch` never reads OMLX_URL and builds
+        // `http://host:port` itself, so the check and the assertion described one server and
+        // oMLX connected to another. OMLX_URL is now translated into --host/--port, and what
+        // cannot be translated is refused instead of silently downgraded.
+        XCTAssertNil(resolve([], ["OMLX_URL": "https://server.example:8443/api"]))
+        XCTAssertNil(resolve([], ["OMLX_URL": "http://server.example:8443/api"]))
     }
 
     func testFlagsOverrideOnlyWhatTheyName() {
-        // Overriding the port must not silently reset the scheme or the path.
         XCTAssertEqual(
-            resolve(["--port", "9000"], ["OMLX_URL": "https://server.example:8443/api"])?
-                .absoluteString,
-            "https://server.example:9000/api")
+            resolve(["--port", "9000"], ["OMLX_URL": "http://server.example:8443"])?.absoluteString,
+            "http://server.example:9000")
     }
 
     func testUnusableHostReturnsNilRatherThanCrashing() {
@@ -122,7 +126,9 @@ final class ProbeTargetResolveTests: XCTestCase {
     }
 
     func testModelsEndpointAppendsToAnyExistingPath() {
-        let base = resolve([], ["OMLX_URL": "https://server.example:8443/api"])!
+        // `resolveChecked` no longer produces a base with a path; `modelsEndpoint` still must
+        // not drop one, so it is handed one directly.
+        let base = URL(string: "https://server.example:8443/api")!
         XCTAssertEqual(
             ProbeTarget.modelsEndpoint(base: base).absoluteString,
             "https://server.example:8443/api/v1/models")

@@ -56,7 +56,7 @@ final class LauncherLoopbackGateTests: XCTestCase {
     private func resolve(_ args: [String], _ env: [String: String] = [:]) -> Result<
         URL, LaunchError
     > {
-        ProbeTarget.resolveChecked(arguments: args, environment: env)
+        ProbeTarget.resolveChecked(arguments: args, environment: env, serverFile: { .absent })
     }
 
     func testDefaultIsAllowed() throws {
@@ -67,7 +67,10 @@ final class LauncherLoopbackGateTests: XCTestCase {
         // Reproduced live in round 2 before this gate existed:
         //   OMLX_URL=https://external.example/api omlx-claude
         // resolved, and would have been asserted into ANTHROPIC_BASE_URL.
-        guard case .failure(let error) = resolve([], ["OMLX_URL": "https://external.example/api"])
+        // Spelled as plain http since round 8: an https URL or a path is now refused before the
+        // loopback question is asked (omlx launch cannot use either), which would make this
+        // test pass for the wrong reason.
+        guard case .failure(let error) = resolve([], ["OMLX_URL": "http://external.example:8000"])
         else { return XCTFail("a remote OMLX_URL must be refused") }
         guard case .nonLoopbackRefused(let host, _) = error else {
             return XCTFail("wrong error: \(error)")
@@ -93,11 +96,13 @@ final class LauncherLoopbackGateTests: XCTestCase {
         else { return XCTFail("only \"1\" may open the door") }
     }
 
-    func testLoopbackOverHttpsIsStillAllowed() throws {
-        // The gate is about where content goes, not about the scheme.
-        XCTAssertEqual(
-            try resolve([], ["OMLX_URL": "https://127.0.0.1:8443/api"]).get().absoluteString,
-            "https://127.0.0.1:8443/api")
+    func testHttpsOmlxUrlIsRefusedBecauseOmlxLaunchSpeaksHttpOnly() {
+        // Round 8 (A4): this used to pin https loopback as allowed. The gate is still about
+        // where content goes — but `omlx launch` builds http://host:port whatever OMLX_URL
+        // says, so an https value would be checked here and replaced there.
+        guard case .failure = resolve([], ["OMLX_URL": "https://127.0.0.1:8443"]) else {
+            return XCTFail("an https OMLX_URL cannot be passed to omlx launch")
+        }
     }
 }
 
@@ -108,7 +113,7 @@ final class LauncherLoopbackGateTests: XCTestCase {
 final class IPv6BracketingTests: XCTestCase {
 
     private func resolve(_ args: [String]) -> URL? {
-        ProbeTarget.resolve(arguments: args, environment: ["OMLX_ALLOW_REMOTE": "1"])
+        ProbeTarget.resolve(arguments: args, environment: ["OMLX_ALLOW_REMOTE": "1"], serverFile: { .absent })
     }
 
     func testRealIPv6LiteralsAreBracketed() {

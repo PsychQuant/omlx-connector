@@ -125,7 +125,7 @@ OmlxConnectorMCP: Refusing to send content to non-loopback host 'api.example.com
 This server exists so that content stays on this machine. If 'api.example.com' is a
 machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
 
-$ OMLX_URL=https://api.example.com omlx-claude
+$ OMLX_URL=http://api.example.com:8000 omlx-claude
 omlx-claude: Refusing to run a session against non-loopback host 'api.example.com'.
 This command exists so that content stays on this machine, and the address resolved
 here is asserted into ANTHROPIC_BASE_URL at a higher precedence than anything else —
