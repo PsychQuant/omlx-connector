@@ -15,7 +15,15 @@ enum OmlxConfig {
     static func resolveBaseURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> URL {
-        let raw = environment["OMLX_BASE_URL"] ?? defaultBaseURL
+        // Blank counts as unset: the .mcpb bundle passes its base URL setting through
+        // this variable, and a cleared setting may arrive as "" (#25). An unexpanded
+        // `${user_config.base_url}` placeholder counts as unset too, in case a host
+        // passes the template through for a cleared optional field. Surrounding
+        // whitespace from a pasted value is dropped.
+        let configured = environment["OMLX_BASE_URL"]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty || $0.hasPrefix("${") ? nil : $0 }
+        let raw = configured ?? defaultBaseURL
         guard let url = URL(string: raw), let host = url.host else {
             throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw)")
         }

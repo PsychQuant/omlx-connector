@@ -103,6 +103,10 @@ plugin's version. Restart Claude Code afterwards so the server loads.
 Download `omlx-connector-<version>.mcpb` from
 [Releases](https://github.com/PsychQuant/omlx-connector/releases/latest) and open it.
 The bundle carries the signed binary, so there is nothing else to install.
+Its settings have one field, **oMLX base URL** (default `http://127.0.0.1:8000`),
+passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port,
+such as an SSH forward. An empty field means the default, and the loopback rule above
+still applies to whatever is entered.
 
 ### Manual
 
@@ -243,7 +247,7 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
+| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |

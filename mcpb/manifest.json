@@ -34,7 +34,18 @@
     "mcp_config": {
       "command": "${__dirname}/server/OmlxConnectorMCP",
       "args": [],
-      "env": {}
+      "env": {
+        "OMLX_BASE_URL": "${user_config.base_url}"
+      }
+    }
+  },
+  "user_config": {
+    "base_url": {
+      "type": "string",
+      "title": "oMLX base URL",
+      "description": "Address of the oMLX server, e.g. http://127.0.0.1:18000 for an SSH forward on another local port. Leave empty for the default. Hosts other than this Mac (127.x, localhost, ::1) are refused.",
+      "default": "http://127.0.0.1:8000",
+      "required": false
     }
   },
   "tools": [
