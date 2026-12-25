@@ -1,0 +1,59 @@
+# Builds the binary as a release does and starts it on macOS 15, the oldest macOS on Apple
+# silicon that GitHub offers. The package says it supports macOS 14, but a Mac that builds a
+# release is newer and does not notice a library that an older macOS lacks (#41).
+name: older macOS
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - Package.swift
+      - Package.resolved
+      - Sources/**
+      - scripts/**
+      - .github/workflows/older-macos.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: scripts/tests/check-release-binary.test.sh
+      - run: scripts/build-binary.sh
+      - run: scripts/check-release-binary.sh dist/OmlxConnectorMCP
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary
+          path: dist/OmlxConnectorMCP
+          retention-days: 7
+  start:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary
+      - name: Start the server and ask for its tools
+        run: |
+          sw_vers
+          chmod +x OmlxConnectorMCP
+          DYLD_PRINT_LIBRARIES=1 ./OmlxConnectorMCP --version 2> loaded.txt
+          if grep CompatibilitySpan loaded.txt; then
+            echo "::error::this Mac has the library, so the start proves nothing"
+            exit 1
+          fi
+          {
+            echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+            echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 10
+          } | ./OmlxConnectorMCP | tee answers.txt
+          grep -q '"local_models"' answers.txt
