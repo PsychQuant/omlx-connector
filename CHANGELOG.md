@@ -12,7 +12,8 @@ under Security.
 
 - Claude Desktop bundle: a setting for the oMLX base URL, for an oMLX on another local
   port, such as an SSH forward. An empty setting means the default,
-  `http://127.0.0.1:8000`. (#25)
+  `http://127.0.0.1:8000`. With an SSH forward, the text goes to the machine at the other
+  end. (#25)
 
 ### Changed
 
@@ -23,12 +24,13 @@ under Security.
   they are refused by default. Write four numbers without leading zeros, for example
   `127.0.0.1`. (#25)
 - An empty or blank `OMLX_BASE_URL` means the default. Before, it stopped the server at
-  startup. (#25)
+  startup. Spaces and line breaks around the value are ignored. (#25)
 
 ### Security
 
-- Names that only start with `127.`, such as `127.evil.example`, passed the loopback check
-  and could receive text. They are refused. (#25)
+- Names that only start with `127.`, such as `127.evil.example`, passed the loopback check,
+  so text was sent there if `OMLX_BASE_URL` named one. They are now refused unless
+  `OMLX_ALLOW_REMOTE=1` is set. (#25)
 - A redirect from the configured server could send the whole prompt to another host. Now a
   redirect is refused unless it leads to the configured host or to this Mac. (#25)
 
