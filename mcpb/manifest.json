@@ -43,7 +43,7 @@
     "base_url": {
       "type": "string",
       "title": "oMLX base URL",
-      "description": "Address of the oMLX server, e.g. http://127.0.0.1:18000 for an SSH forward on another local port. Leave empty for the default. Hosts other than this Mac (127.x, localhost, ::1) are refused.",
+      "description": "Address of the oMLX server, starting with http://, e.g. http://127.0.0.1:18000 for oMLX on another local port. Leave empty for the default. Only addresses on this Mac are accepted: 127.0.0.1 to 127.255.255.255 written as four plain numbers, localhost, or [::1]; any other host is refused. If the port is an SSH forward, the text goes to the machine at the other end of the forward.",
       "default": "http://127.0.0.1:8000",
       "required": false
     }

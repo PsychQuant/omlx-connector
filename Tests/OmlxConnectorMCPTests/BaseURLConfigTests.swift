@@ -4,8 +4,9 @@ import XCTest
 @testable import OmlxConnectorMCP
 
 /// Issue #25: the `.mcpb` bundle exposes the base URL as a Claude Desktop setting and
-/// passes it in `OMLX_BASE_URL`. A setting the user clears arrives as an empty string,
-/// which must mean "use the default", not "invalid URL".
+/// passes it in `OMLX_BASE_URL`. What Claude Desktop passes for a setting the user
+/// clears has not been observed; if it is an empty string (or the unexpanded template),
+/// that must mean "use the default", not "invalid URL".
 final class BaseURLConfigTests: XCTestCase {
 
     func testEmptyBaseURLFallsBackToDefault() throws {
@@ -36,6 +37,30 @@ final class BaseURLConfigTests: XCTestCase {
         let url = try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": "${user_config.base_url}"])
         XCTAssertEqual(url.absoluteString, OmlxConfig.defaultBaseURL)
     }
+
+    func testOtherUnexpandedVariablesStillStopAtStartup() {
+        // PR #28 verify report, row 3: only the bundle's own placeholder means "unset".
+        // Any other `${...}` is a mistake in someone's config and must not silently
+        // turn into the default address.
+        for raw in ["${OMLX_URL}", "${user_config.base_url", "${user_config.other}", "x${user_config.base_url}"] {
+            XCTAssertThrowsError(
+                try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": raw]),
+                "\(raw) must not fall back to the default")
+        }
+    }
+
+    func testGateStillRunsOnATrimmedValue() {
+        // PR #28 verify report, row 4: trimming happens before the loopback gate, so a
+        // pasted remote address with stray whitespace is refused like any other.
+        XCTAssertThrowsError(
+            try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": " http://192.168.0.10:8000 \n"])
+        ) { error in
+            guard case OmlxError.nonLoopbackRefused(let host) = error else {
+                return XCTFail("expected nonLoopbackRefused, got \(error)")
+            }
+            XCTAssertEqual(host, "192.168.0.10")
+        }
+    }
 }
 
 /// The bundle's manifest maps a `user_config` base URL into the server's environment.
@@ -63,8 +88,21 @@ final class MCPBManifestUserConfigTests: XCTestCase {
         let server = try XCTUnwrap(manifest()["server"] as? [String: Any])
         let mcpConfig = try XCTUnwrap(server["mcp_config"] as? [String: Any])
         let env = try XCTUnwrap(mcpConfig["env"] as? [String: String])
-        XCTAssertEqual(env["OMLX_BASE_URL"], "${user_config.base_url}")
+        XCTAssertEqual(env["OMLX_BASE_URL"], OmlxConfig.bundlePlaceholder)
         // The bundle does not open the loopback gate on the user's behalf.
         XCTAssertNil(env["OMLX_ALLOW_REMOTE"])
+    }
+
+    func testNoPlatformOverrideOpensTheGate() throws {
+        // PR #28 verify report, row 8: `mcp_config.platform_overrides.<platform>` can carry
+        // its own `env`, which replaces the top-level one on that platform.
+        let server = try XCTUnwrap(manifest()["server"] as? [String: Any])
+        let mcpConfig = try XCTUnwrap(server["mcp_config"] as? [String: Any])
+        let overrides = mcpConfig["platform_overrides"] as? [String: Any] ?? [:]
+        for (platform, value) in overrides {
+            let override = try XCTUnwrap(value as? [String: Any], platform)
+            let env = override["env"] as? [String: Any] ?? [:]
+            XCTAssertNil(env["OMLX_ALLOW_REMOTE"], "platform_overrides.\(platform) sets OMLX_ALLOW_REMOTE")
+        }
     }
 }
