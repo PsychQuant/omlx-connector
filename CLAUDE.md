@@ -102,6 +102,10 @@ guard this now. `scripts/check-release-binary.sh` runs before notarization and s
 required library that is not on its list; confirm that macOS 14 has a library before you add
 it. The `older macOS` workflow starts the binary on macOS 15. GitHub has no macOS 14.
 
+`scripts/build-binary.sh` makes that binary for both, so change link options there and not in
+`build-release.sh`. After a change to the check, run `scripts/tests/check-release-binary.test.sh`;
+it takes a few seconds and builds no Swift.
+
 After `release-signed`, publish with the four assets it names — the bare binary
 (the wrapper matches it by exact filename), its `.sha256`, the `.mcpb`, and that
 bundle's `.sha256`.
