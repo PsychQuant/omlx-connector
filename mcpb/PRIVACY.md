@@ -7,7 +7,7 @@ worth stating precisely.
 
 Text passed to any tool is sent over HTTP to an oMLX server, which by default is
 `http://127.0.0.1:8000` — a loopback address on the same machine. It never leaves the
-host.
+host, unless something on the host forwards that port elsewhere (see below).
 
 The server **refuses to start** if `OMLX_BASE_URL` names a non-loopback host, unless
 `OMLX_ALLOW_REMOTE=1` is also set. That check is in the code, not in a configuration
@@ -19,9 +19,24 @@ that content stays on this machine. If 'example.com' is a machine you own and yo
 intend to send content there, set OMLX_ALLOW_REMOTE=1.
 ```
 
+A host counts as this machine only in these spellings: `127.0.0.1` (or another 127.x.x.x
+address written as four plain decimal numbers), `localhost`, or `[::1]`. Look-alike
+names such as `127.example.com`, and spellings that different programs read as different
+addresses (`0127.0.0.1`, `127.1`, `0x7f.0.0.1`), are refused. The same check applies to
+redirects: if the server at the configured address answers with a redirect to a host the
+check would refuse, the redirect is not followed and nothing is sent there.
+
+**A loopback port can still lead elsewhere.** If the port you configure is an SSH
+forward, or any other tunnel or proxy listening on this machine, the text goes on to the
+machine at the other end of it. This server cannot see past the local port. Setting up
+such a forward is the same decision as `OMLX_ALLOW_REMOTE=1`, made in your SSH
+configuration instead: use it only to reach a machine you control.
+
 If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named, over
 plain HTTP. The guarantee then becomes whatever that host and network provide. Only
-use it for a machine you control on a network you trust.
+use it for a machine you control on a network you trust. The setting covers that host
+only: if it answers with a redirect, the redirect is followed to the same host or back to
+this machine, and refused to any other host.
 
 ## What is collected
 

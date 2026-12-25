@@ -6,6 +6,9 @@ enum OmlxConfig {
     static let defaultBaseURL = "http://127.0.0.1:8000"
     static let defaultTimeout: TimeInterval = 120
 
+    /// What `mcpb/manifest.json` puts in `OMLX_BASE_URL` before the host expands it.
+    static let bundlePlaceholder = "${user_config.base_url}"
+
     /// Resolved base URL, refusing non-loopback hosts unless explicitly permitted.
     ///
     /// The entire point of this server is that content does not leave the machine,
@@ -15,7 +18,16 @@ enum OmlxConfig {
     static func resolveBaseURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> URL {
-        let raw = environment["OMLX_BASE_URL"] ?? defaultBaseURL
+        // Blank counts as unset: the .mcpb bundle passes its base URL setting through
+        // this variable, and a cleared setting may arrive as "" (#25). The bundle's own
+        // unexpanded placeholder counts as unset too, in case a host passes the template
+        // through for a cleared optional field. Only that exact text: any other `${...}`
+        // is a configuration mistake and still stops the server at startup. Surrounding
+        // whitespace from a pasted value is dropped before the gate below runs.
+        let configured = environment["OMLX_BASE_URL"]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty || $0 == bundlePlaceholder ? nil : $0 }
+        let raw = configured ?? defaultBaseURL
         guard let url = URL(string: raw), let host = url.host else {
             throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw)")
         }
@@ -26,12 +38,62 @@ enum OmlxConfig {
         return url
     }
 
+    /// Whether `host` names this machine, in one of the spellings accepted here:
+    /// an address in 127.0.0.0/8 written as four plain decimal numbers (`127.0.0.1`),
+    /// `localhost`, or `::1` (with or without brackets).
+    ///
+    /// The test used to be `hasPrefix("127.")`, a text test. A DNS label may begin with
+    /// a digit, so `127.evil.invalid` and `127.0.0.1.evil.invalid` are ordinary names
+    /// that passed it, as did the typo `127.0.0.256` (PR #28 verify report, row 1).
+    ///
+    /// The spelling has to be canonical, not merely parseable as an address: `inet_pton`
+    /// on BSD reads `0127.13.37.42` as 127.13.37.42 while `inet_aton` reads the leading
+    /// zero as octal (87.13.37.42), so accepting whatever some parser takes as 127/8
+    /// would let the next parser send the content elsewhere (row 9). Any spelling two
+    /// parsers could read differently (leading zeros, hex, fewer than four parts, a
+    /// trailing dot, `::ffff:127.0.0.1`) is refused. DNS is never consulted: a name is
+    /// not this machine unless it is the literal `localhost`.
+    ///
     /// `127.0.0.1` is preferred over `localhost` in the default because the latter
     /// can resolve to `::1` first, which a server bound only to IPv4 will refuse.
     static func isLoopback(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
-        if normalized == "localhost" || normalized == "::1" { return true }
-        return normalized.hasPrefix("127.")
+        let lowered = host.lowercased()
+        if lowered == "localhost" || lowered == "::1" || lowered == "[::1]" { return true }
+        guard let octets = canonicalIPv4(host) else { return false }
+        return octets[0] == 127
+    }
+
+    /// The four octets of `text` if it is an IPv4 address in canonical dotted-decimal
+    /// form: exactly four fields of ASCII digits, each 0...255, with no leading zero.
+    static func canonicalIPv4(_ text: String) -> [UInt8]? {
+        let fields = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count == 4 else { return nil }
+        var octets: [UInt8] = []
+        for field in fields {
+            guard
+                (1...3).contains(field.utf8.count),
+                field.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+                field == "0" || field.first != "0",
+                let value = UInt8(field)
+            else { return nil }
+            octets.append(value)
+        }
+        return octets
+    }
+
+    /// Whether a redirect from the configured server to `target` may be followed.
+    ///
+    /// The gate above checks the configured URL once, at startup. `URLSession` follows a
+    /// 307 or 308 on its own and resends the whole request body, prompt included, to
+    /// wherever the `Location` header points (PR #28 verify report, row 2). So a redirect
+    /// is followed only to a host the gate accepts without the opt-in, or to the very host
+    /// that was configured: `OMLX_ALLOW_REMOTE=1` means "the machine I named is mine",
+    /// not "any machine that machine points to".
+    static func permitsRedirect(to target: URL, base: URL) -> Bool {
+        guard let host = target.host else { return false }
+        if isLoopback(host) { return true }
+        guard let configuredHost = base.host else { return false }
+        return host.lowercased() == configuredHost.lowercased()
     }
 
     static func resolveTimeout(
@@ -57,6 +119,7 @@ enum OmlxError: LocalizedError {
     case invalidConfiguration(String)
     case nonLoopbackRefused(host: String)
     case serverUnreachable(baseURL: String)
+    case redirectRefused(location: String)
     case httpError(status: Int, message: String)
     case emptyResponse
     case noModelsAvailable
@@ -75,6 +138,13 @@ enum OmlxError: LocalizedError {
             return """
                 No oMLX server responding at \(baseURL). Start it with `open -a oMLX` (or \
                 `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL.
+                """
+        case .redirectRefused(let location):
+            return """
+                The oMLX address answered with a redirect to \(sanitizeErrorMessage(location)), \
+                which this server does not follow: content goes only to the configured address \
+                or another address on this machine. Check that OMLX_BASE_URL points at oMLX \
+                itself, not at a proxy or another service.
                 """
         case .httpError(let status, let message):
             return "oMLX returned HTTP \(status): \(message)"
@@ -187,7 +257,14 @@ actor OmlxClient: OmlxClienting {
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
         config.waitsForConnectivity = false
-        self.session = URLSession(configuration: config)
+        // The delegate is what keeps a redirect from carrying the prompt past the gate.
+        self.session = URLSession(
+            configuration: config, delegate: RedirectGate(base: baseURL), delegateQueue: nil)
+    }
+
+    deinit {
+        // A session retains its delegate until invalidated.
+        session.finishTasksAndInvalidate()
     }
 
     // MARK: Public API
@@ -303,6 +380,16 @@ actor OmlxClient: OmlxClienting {
             throw OmlxError.emptyResponse
         }
 
+        // `URLSession` follows these on its own, so one that arrives here was refused by
+        // `RedirectGate`. It never follows any other 3xx (300, 304, 305): those, and a
+        // redirect without a target, are reported by their status below.
+        if [301, 302, 303, 307, 308].contains(http.statusCode),
+            let location = http.value(forHTTPHeaderField: "Location"), !location.isEmpty
+        {
+            let target = URL(string: location, relativeTo: http.url ?? url)
+            throw OmlxError.redirectRefused(location: target?.absoluteString ?? location)
+        }
+
         switch http.statusCode {
         case 200...299:
             return data
@@ -311,6 +398,32 @@ actor OmlxClient: OmlxClienting {
                 ?? String(data: data, encoding: .utf8)
                 ?? "no response body"
             throw OmlxError.httpError(status: http.statusCode, message: sanitizeErrorMessage(detail))
+        }
+    }
+}
+
+// MARK: - Redirects
+
+/// Follows a redirect only where `OmlxConfig.permitsRedirect` allows it, and otherwise
+/// hands the 3xx response back to `request()`, which reports it as `redirectRefused`.
+final class RedirectGate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let base: URL
+
+    init(base: URL) {
+        self.base = base
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        if let target = request.url, OmlxConfig.permitsRedirect(to: target, base: base) {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
         }
     }
 }

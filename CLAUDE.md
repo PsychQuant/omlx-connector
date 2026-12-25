@@ -69,6 +69,16 @@ This is the one invariant that cannot regress: the entire premise is that conten
 stays on the machine. Tests cover it, including that the opt-in accepts *only* `1`
 (so a stray `true` does not open the door).
 
+Two ways it was bypassed, both fixed in PR #28, are worth knowing before touching it:
+
+- `isLoopback` was a text test (`hasPrefix("127.")`), which `127.evil.invalid` passes.
+  It now accepts only canonical spellings; anything two parsers could read differently
+  (`0127.13.37.42`, `127.1`) is refused. `LoopbackSpellingTests` pins both directions.
+- The gate checked only the configured URL, and `URLSession` resends a 307/308 body to
+  wherever `Location` points. `RedirectGate`, the session's delegate, follows a redirect
+  only where `OmlxConfig.permitsRedirect` allows; `RedirectEndToEndTests` exercises it
+  against real sockets. Do not create a second `URLSession` without that delegate.
+
 Any change touching config resolution should keep those tests passing without
 weakening them.
 
@@ -92,7 +102,8 @@ bundle's `.sha256`.
 
 ## Testing notes
 
-The suite is fast and hermetic — no network, no oMLX required. `StubClient` fakes
+The suite is fast and needs neither oMLX nor any other machine; the redirect tests talk to
+fake servers on 127.0.0.1, on ports the system picks. `StubClient` fakes
 the `OmlxClienting` protocol. When adding a tool, add it to `defineTools()` and to
 `executeToolCall`; `testEveryDeclaredToolDispatches` will catch the second if you
 forget it.
