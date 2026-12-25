@@ -71,11 +71,12 @@ cp "$BINARY" "$COPY"
 while IFS= read -r library; do
     case "$library" in
         */libswiftCompatibility*)
-            install_name_tool -change "$library" /nonexistent/missing.dylib "$COPY" 2>/dev/null ;;
+            install_name_tool -change "$library" /nonexistent/missing.dylib "$COPY" 2> "$WORK/log" \
+                || { cat "$WORK/log" >&2; exit 1; } ;;
     esac
 done <<< "$LIBRARIES
 $(values LC_LOAD_WEAK_DYLIB name)"
-codesign --force --sign - "$COPY" 2>/dev/null
+codesign --force --sign - "$COPY" 2> "$WORK/log" || { cat "$WORK/log" >&2; exit 1; }
 if ! OUTPUT=$("$COPY" --version 2>&1); then
     fail "does not start without the libraries that macOS 14 does not have:"
     printf '%s\n' "$OUTPUT" | head -5 >&2

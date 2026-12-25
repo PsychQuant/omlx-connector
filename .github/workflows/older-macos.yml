@@ -45,6 +45,7 @@ jobs:
         run: |
           sw_vers
           chmod +x OmlxConnectorMCP
+          ./OmlxConnectorMCP --version
           DYLD_PRINT_LIBRARIES=1 ./OmlxConnectorMCP --version 2> loaded.txt
           if grep CompatibilitySpan loaded.txt; then
             echo "::error::this Mac has the library, so the start proves nothing"
@@ -57,16 +58,3 @@ jobs:
             sleep 10
           } | ./OmlxConnectorMCP | tee answers.txt
           grep -q '"local_models"' answers.txt
-  published:
-    # Temporary, removed before the merge: do the published versions start on macOS 15?
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - run: |
-          sw_vers; ls -d /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-*; ls /usr/lib/swift | grep -i span || true
-          for v in 0.2.1 0.3.0; do
-            curl -fsSL -o "mcp-$v" "https://github.com/PsychQuant/omlx-connector/releases/download/v$v/OmlxConnectorMCP"
-            chmod +x "mcp-$v"; echo "=== v$v"; shasum -a 256 "mcp-$v"
-            code=0; "./mcp-$v" --version || code=$?; echo "exit $code"
-            { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 5; } | "./mcp-$v" 2>&1 | cut -c1-300 || true
-          done
