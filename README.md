@@ -255,7 +255,7 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 | Variable | Default | Meaning |
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
-| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`; redirects to other hosts are refused |
+| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |

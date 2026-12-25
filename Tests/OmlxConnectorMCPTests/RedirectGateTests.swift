@@ -49,6 +49,8 @@ final class RedirectPolicyTests: XCTestCase {
         let remoteBase = URL(string: "http://gpu.lan:8000")!
         XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://gpu.lan:8001/x")!, base: remoteBase))
         XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://GPU.LAN:8000/x")!, base: remoteBase))
+        // Back to this machine is always allowed: the text comes home.
+        XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://127.0.0.1:9000/x")!, base: remoteBase))
         XCTAssertFalse(OmlxConfig.permitsRedirect(to: URL(string: "http://other.lan:8000/x")!, base: remoteBase))
     }
 }
@@ -226,13 +228,19 @@ final class RedirectEndToEndTests: XCTestCase {
     }
 
     func testRedirectWithinThisMachineIsStillFollowed() async throws {
-        // The delegate must not break a redirect the gate accepts.
+        // The delegate must not break a redirect the gate accepts, nor the one after it.
         let target = try FakeHTTPServer { _ in .init(status: 200, body: Self.okBody()) }
         defer { target.stop() }
+        let relay = try FakeHTTPServer { _ in
+            .init(
+                status: 308, body: "",
+                headers: ["Location": "http://127.0.0.1:\(target.port)/v1/chat/completions"])
+        }
+        defer { relay.stop() }
         let origin = try FakeHTTPServer { _ in
             .init(
                 status: 307, body: "",
-                headers: ["Location": "http://127.0.0.1:\(target.port)/v1/chat/completions"])
+                headers: ["Location": "http://127.0.0.1:\(relay.port)/v1/chat/completions"])
         }
         defer { origin.stop() }
 
