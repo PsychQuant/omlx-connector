@@ -7,8 +7,8 @@
 # then stops before it runs any code. The Mac that builds a release is newer and has the
 # library, so nothing there shows the problem.
 #
-# Not checked: a function that a newer macOS added to a library that macOS 14 has. The
-# compiler refuses those unless the code asks for the version first.
+# Not checked: a function that a newer macOS added to a library that macOS 14 has. Swift
+# refuses to compile a call to one unless the code asks for the version first. C only warns.
 
 set -euo pipefail
 

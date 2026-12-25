@@ -46,13 +46,11 @@ jobs:
         run: |
           sw_vers
           chmod +x OmlxConnectorMCP
-          ./OmlxConnectorMCP --version
-          DYLD_PRINT_LIBRARIES=1 ./OmlxConnectorMCP --version 2> loaded.txt
-          grep libswiftCore loaded.txt   # the list is there
-          if grep CompatibilitySpan loaded.txt; then
-            echo "::error::this Mac has the library, so the start proves nothing"
+          if python3 -c 'import ctypes; ctypes.CDLL("/usr/lib/swift/libswiftCompatibilitySpan.dylib")' 2> /dev/null; then
+            echo "::error::this Mac has the library, so a start here proves nothing"
             exit 1
           fi
+          ./OmlxConnectorMCP --version
           {
             echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
             echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
