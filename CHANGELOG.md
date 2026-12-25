@@ -3,27 +3,39 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
-## Unreleased
+## 0.3.0 (2026-12-25)
+
+Updating is recommended. Every earlier version (0.1.0, 0.2.0 and 0.2.1) has both flaws listed
+under Security.
 
 ### Added
 
 - Claude Desktop bundle: a setting for the oMLX base URL, for an oMLX on another local
   port, such as an SSH forward. An empty setting means the default,
-  `http://127.0.0.1:8000`. (#25)
+  `http://127.0.0.1:8000`. With an SSH forward, the text goes to the machine at the other
+  end. (#25)
 
 ### Changed
 
 - `OMLX_ALLOW_REMOTE=1` covers only the machine named in `OMLX_BASE_URL`. If that machine
   answers with a redirect, the redirect is followed to the same host or to this Mac, and
   refused to any other host. Before, it was followed anywhere. (#25)
-- Short or padded forms such as `127.1` and `127.000.000.001` no longer count as this Mac.
-  Write four numbers without leading zeros, for example `127.0.0.1`. (#25)
+- Short or padded forms such as `127.1` and `127.000.000.001` no longer count as this Mac, so
+  they are refused by default. Write four numbers without leading zeros, for example
+  `127.0.0.1`. (#25)
 - An empty or blank `OMLX_BASE_URL` means the default. Before, it stopped the server at
-  startup. (#25)
+  startup. Spaces and line breaks around the value are ignored. (#25)
 
 ### Security
 
-- Names that only start with `127.`, such as `127.evil.example`, passed the loopback check
-  and could receive text. They are refused. (#25)
+- Names that only start with `127.`, such as `127.evil.example`, passed the loopback check,
+  so text was sent there if `OMLX_BASE_URL` named one. They are now refused unless
+  `OMLX_ALLOW_REMOTE=1` is set. (#25)
 - A redirect from the configured server could send the whole prompt to another host. Now a
   redirect is refused unless it leads to the configured host or to this Mac. (#25)
+
+### Not tested
+
+- This version was tested only against fake servers on `127.0.0.1`, not against a running
+  oMLX.
+- The new Claude Desktop setting has not been looked at in Claude Desktop itself.

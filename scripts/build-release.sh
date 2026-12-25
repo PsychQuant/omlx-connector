@@ -75,6 +75,10 @@ rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 cp "$BUILT" "$DIST_DIR/$BINARY_NAME"
 
+# The linker's debug map names every object file by its absolute path on the build
+# machine. Drop it before signing: the binary is public, those paths are not.
+strip -S "$DIST_DIR/$BINARY_NAME"
+
 # --- sign ---------------------------------------------------------------------
 # Hardened runtime is required for notarization. No entitlements: this process
 # touches no TCC-protected resource, it only speaks HTTP to a loopback address.
