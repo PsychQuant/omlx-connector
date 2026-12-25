@@ -1,11 +1,14 @@
 #!/bin/bash
-# Check that a built binary can start on every macOS it is marked for.
+# Check that a built binary does not need a library that macOS 14 or 15 lacks.
 #
 #   scripts/check-release-binary.sh dist/OmlxConnectorMCP
 #
 # A binary can say `minos 14.0` and still need a library that macOS 14 does not have. It
 # then stops before it runs any code. The Mac that builds a release is newer and has the
 # library, so nothing there shows the problem.
+#
+# Not checked: a function that a newer macOS added to a library that macOS 14 has. The
+# compiler refuses those unless the code asks for the version first.
 
 set -euo pipefail
 
@@ -78,9 +81,9 @@ done <<< "$LIBRARIES
 $(values LC_LOAD_WEAK_DYLIB name)"
 codesign --force --sign - "$COPY" 2> "$WORK/log" || { cat "$WORK/log" >&2; exit 1; }
 if ! OUTPUT=$("$COPY" --version 2>&1); then
-    fail "does not start without the libraries that macOS 14 does not have:"
+    fail "does not start without libswiftCompatibility*:"
     printf '%s\n' "$OUTPUT" | head -5 >&2
 fi
 
 [ "$FAILED" = 0 ] || exit 1
-echo "✓ $BINARY starts without the libraries that macOS 14 does not have ($OUTPUT)"
+echo "✓ $BINARY requires only listed libraries and starts without libswiftCompatibility* ($OUTPUT)"

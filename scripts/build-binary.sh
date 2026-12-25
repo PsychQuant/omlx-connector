@@ -18,7 +18,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # does not start there. None of the code that uses the symbol is called by this server, so
 # the library can be optional.
 # `-weak-l` is not enough: it makes the symbol optional and leaves the library required.
-TOOLCHAIN=$(dirname "$(dirname "$(xcrun -f swiftc)")")
+SWIFTC=$(xcrun -f swiftc)
+TOOLCHAIN=$(dirname "$(dirname "$SWIFTC")")
 BUILD_ARGUMENTS=(-c release --arch arm64)
 for library in "$TOOLCHAIN"/lib/swift-*/macosx/libswiftCompatibilitySpan.dylib; do
     [ -f "$library" ] || continue   # a toolchain without the library cannot require it

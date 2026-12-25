@@ -9,11 +9,14 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 
-echo 'int span(void) { return 1; }' > span.c
+# The name of a real symbol of the library. This Mac may have the library, and then a program
+# that uses the symbol starts here. The check must still see that it does not start elsewhere.
+echo 'int span(void) __asm("_$ss10OutputSpanVMa");' > span.h
+printf '#include "span.h"\nint span(void) { return 1; }\n' > span.c
 clang -dynamiclib -install_name /usr/lib/swift/libswiftCompatibilitySpan.dylib span.c -o span.dylib
 printf '#include <stdio.h>\nint main(void) { puts("test 1.0"); return 0; }\n' > plain.c
-# Uses the library at every start. Linked as optional, it finds nothing there and crashes.
-printf '#include <stdio.h>\nint span(void);\nint main(void) { printf("%%d\\n", span()); return 0; }\n' > uses.c
+# Needs the symbol at every start. `volatile`, or the compiler assumes that it is there.
+printf '#include <stdio.h>\n#include "span.h"\nint main(void) { int (*volatile f)(void) = span; puts(f ? "test 1.0" : "missing"); return !f; }\n' > uses.c
 
 FAILURES=0
 # expect <name> <exit code> <text in the output>
