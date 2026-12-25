@@ -3,6 +3,13 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Fixed
+
+- 0.3.0 needs a library that macOS 14 and 15 do not have, and does not start there. The
+  library is now optional, as it was in 0.2.1. (#41)
+
 ## 0.3.0 (2026-12-25)
 
 Updating is recommended. Every earlier version (0.1.0, 0.2.0 and 0.2.1) has both flaws listed

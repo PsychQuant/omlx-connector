@@ -66,18 +66,7 @@ fi
 echo "→ version and name mirrors agree"
 
 # --- build --------------------------------------------------------------------
-swift build -c release --arch arm64
-BUILT=".build/arm64-apple-macosx/release/$BINARY_NAME"
-[ -f "$BUILT" ] || BUILT=".build/release/$BINARY_NAME"
-[ -f "$BUILT" ] || { echo "✗ built binary not found" >&2; exit 1; }
-
-rm -rf "$DIST_DIR"
-mkdir -p "$DIST_DIR"
-cp "$BUILT" "$DIST_DIR/$BINARY_NAME"
-
-# The linker's debug map names every object file by its absolute path on the build
-# machine. Drop it before signing: the binary is public, those paths are not.
-strip -S "$DIST_DIR/$BINARY_NAME"
+scripts/build-binary.sh
 
 # --- sign ---------------------------------------------------------------------
 # Hardened runtime is required for notarization. No entitlements: this process
@@ -86,6 +75,10 @@ echo "→ signing"
 codesign --force --options runtime --timestamp \
     --sign "$DEVELOPER_ID" "$DIST_DIR/$BINARY_NAME"
 codesign --verify --strict --verbose=1 "$DIST_DIR/$BINARY_NAME"
+
+# --- check --------------------------------------------------------------------
+# Before notarization, so that a binary that cannot start on an older macOS stops here.
+scripts/check-release-binary.sh "$DIST_DIR/$BINARY_NAME"
 
 # --- notarize -----------------------------------------------------------------
 if [ "${SKIP_NOTARIZE:-}" = "1" ]; then

@@ -96,6 +96,16 @@ make release-signed               # build → sign → notarize → pack mcpb
 arm64 only, deliberately: oMLX requires Apple silicon, so an x86_64 slice could
 never reach a working server.
 
+`minos 14.0` in the binary does not mean that it starts on macOS 14: v0.3.0 required a library
+that only newer systems have, and the Mac that built it had the library (#41). Two things
+guard this now. `scripts/check-release-binary.sh` runs before notarization and stops on any
+required library that is not on its list; confirm that macOS 14 has a library before you add
+it. The `older macOS` workflow starts the binary on macOS 15. GitHub has no macOS 14.
+
+`scripts/build-binary.sh` makes that binary for both, so change link options there and not in
+`build-release.sh`. After a change to the check, run `scripts/tests/check-release-binary.test.sh`;
+it takes a few seconds and builds no Swift.
+
 After `release-signed`, publish with the four assets it names — the bare binary
 (the wrapper matches it by exact filename), its `.sha256`, the `.mcpb`, and that
 bundle's `.sha256`.
