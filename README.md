@@ -77,11 +77,13 @@ machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
 
 This is enforced in code rather than promised in documentation, because a privacy
 property that depends on nobody mis-editing a config file is not a privacy property.
-Only canonical spellings count as this machine (`127.0.0.1` to `127.255.255.255` as four
-plain decimal numbers, `localhost`, `::1`), so `127.example.com` or `0127.0.0.1` is
-refused, and a redirect from the server to a refused host is not followed.
-`OMLX_ALLOW_REMOTE=1` exists for the one legitimate exception — an oMLX instance on
-another machine you own — and requires a deliberate act to enable.
+Only plain spellings count as this machine: `127.0.0.1` (or another 127.x.x.x address
+written as four plain decimal numbers), `localhost` and `[::1]`. So `127.example.com`,
+`0127.0.0.1` and `127.1` are refused, and a redirect from the server to a refused host is
+not followed. `OMLX_ALLOW_REMOTE=1` exists for the one legitimate exception — an oMLX
+instance on another machine you own — and requires a deliberate act to enable. It covers
+only the host you name in `OMLX_BASE_URL`: a redirect from that host is followed to the
+same host or back to this machine, and refused to any other host.
 
 ## Requirements
 
@@ -253,7 +255,7 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 | Variable | Default | Meaning |
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
-| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own |
+| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`; redirects to other hosts are refused |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |

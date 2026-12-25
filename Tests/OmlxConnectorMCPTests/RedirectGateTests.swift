@@ -63,10 +63,10 @@ final class RedirectEndToEndTests: XCTestCase {
         #"{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}]}"#
     }
 
-    private func client(for server: FakeHTTPServer) -> OmlxClient {
+    private func client(for server: FakeHTTPServer, host: String = "127.0.0.1") -> OmlxClient {
         OmlxClient(
-            baseURL: URL(string: "http://127.0.0.1:\(server.port)")!,
-            timeout: 5,
+            baseURL: URL(string: "http://\(host):\(server.port)")!,
+            timeout: 30,  // Reached only when something is wrong; generous for a busy machine.
             configuredModel: "m")
     }
 
@@ -116,10 +116,99 @@ final class RedirectEndToEndTests: XCTestCase {
         try await assertRedirectRefused(status: 308)
     }
 
-    func testFoundRedirectToARefusedHostIsNotFollowed() async throws {
+    func testRedirectsThatDropTheBodyAreNotFollowedToARefusedHost() async throws {
         // 301/302/303 arrive as a GET without the body, but a request still leaves for a
         // host the gate refuses, so they are refused as well.
-        try await assertRedirectRefused(status: 302)
+        for status in [301, 302, 303] {
+            try await assertRedirectRefused(status: status)
+        }
+    }
+
+    func testEveryHopOfARedirectChainIsChecked() async throws {
+        // A gate that looked only at the first hop would pass every test above.
+        let target = try FakeHTTPServer { _ in .init(status: 200, body: Self.okBody()) }
+        defer { target.stop() }
+        let relay = try FakeHTTPServer { _ in
+            .init(
+                status: 308, body: "",
+                headers: ["Location": "http://127.1:\(target.port)/v1/chat/completions"])
+        }
+        defer { relay.stop() }
+        let origin = try FakeHTTPServer { _ in
+            .init(
+                status: 307, body: "",
+                headers: ["Location": "http://127.0.0.1:\(relay.port)/v1/chat/completions"])
+        }
+        defer { origin.stop() }
+
+        do {
+            _ = try await complete(client(for: origin))
+            XCTFail("a chain that ends at a refused host must not succeed")
+        } catch OmlxError.redirectRefused(let location) {
+            XCTAssertTrue(location.contains("127.1:\(target.port)"), location)
+        }
+        XCTAssertEqual(relay.received.count, 1, "the first hop is on this machine and is followed")
+        XCTAssertTrue(target.received.isEmpty, "the second hop must not be followed")
+    }
+
+    func testOptInFollowsARedirectOnTheNamedHostOnly() async throws {
+        // `127.1` stands in for the other machine named with OMLX_ALLOW_REMOTE=1: the gate
+        // does not take it for this machine, and a connection to it still arrives here.
+        let sameHost = try FakeHTTPServer { _ in .init(status: 200, body: Self.okBody()) }
+        defer { sameHost.stop() }
+        let followed = try FakeHTTPServer { _ in
+            .init(
+                status: 307, body: "",
+                headers: ["Location": "http://127.1:\(sameHost.port)/v1/chat/completions"])
+        }
+        defer { followed.stop() }
+        let result = try await complete(client(for: followed, host: "127.1"))
+        XCTAssertEqual(result.text, "done")
+        XCTAssertTrue(sameHost.received.first?.body.contains(Self.prompt) ?? false)
+
+        // `0.0.0.0` stands in for a third machine; a connection to it arrives here too.
+        let third = try FakeHTTPServer { _ in .init(status: 200, body: Self.okBody()) }
+        defer { third.stop() }
+        let refused = try FakeHTTPServer { _ in
+            .init(
+                status: 307, body: "",
+                headers: ["Location": "http://0.0.0.0:\(third.port)/v1/chat/completions"])
+        }
+        defer { refused.stop() }
+        do {
+            _ = try await complete(client(for: refused, host: "127.1"))
+            XCTFail("a redirect to a third host must not succeed")
+        } catch OmlxError.redirectRefused(let location) {
+            XCTAssertTrue(location.contains("0.0.0.0:\(third.port)"), location)
+        }
+        XCTAssertTrue(third.received.isEmpty, "the third host must receive nothing")
+    }
+
+    func testOnlyARefusedRedirectIsReportedAsOne() async throws {
+        // `URLSession` never follows 300, 304 or 305, and a redirect without a Location
+        // has no target. None of them was refused by the gate: the status is the answer.
+        let onThisMachine = ["Location": "http://127.0.0.1:9/x"]
+        let answers: [(status: Int, headers: [String: String])] = [
+            (300, onThisMachine), (304, onThisMachine), (305, onThisMachine),
+            (307, [:]), (307, ["Location": ""]),
+        ]
+        // Collected and compared once, so a failure shows every answer and not the first.
+        var outcomes: [String] = []
+        for answer in answers {
+            let origin = try FakeHTTPServer { _ in
+                .init(status: answer.status, body: "", headers: answer.headers)
+            }
+            defer { origin.stop() }
+            do {
+                _ = try await complete(client(for: origin))
+                outcomes.append("no error")
+            } catch OmlxError.httpError(let reported, _) {
+                outcomes.append("status \(reported)")
+            } catch {
+                outcomes.append("\(error)")
+            }
+        }
+        XCTAssertEqual(outcomes, ["status 300", "status 304", "status 305", "status 307", "status 307"])
     }
 
     func testRedirectToARemoteAddressIsNotFollowed() async throws {
@@ -150,6 +239,7 @@ final class RedirectEndToEndTests: XCTestCase {
         let result = try await complete(client(for: origin))
         XCTAssertEqual(result.text, "done")
         XCTAssertEqual(target.received.count, 1)
+        XCTAssertTrue(target.received.first?.body.contains(Self.prompt) ?? false)
     }
 
     func testRefusalMessageNamesTheTargetWithoutOfferingTheOptIn() {

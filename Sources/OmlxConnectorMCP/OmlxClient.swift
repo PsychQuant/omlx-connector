@@ -47,7 +47,7 @@ enum OmlxConfig {
     /// that passed it, as did the typo `127.0.0.256` (PR #28 verify report, row 1).
     ///
     /// The spelling has to be canonical, not merely parseable as an address: `inet_pton`
-    /// on BSD reads `0127.13.37.42` as 127.13.37.42 while the resolver reads the leading
+    /// on BSD reads `0127.13.37.42` as 127.13.37.42 while `inet_aton` reads the leading
     /// zero as octal (87.13.37.42), so accepting whatever some parser takes as 127/8
     /// would let the next parser send the content elsewhere (row 9). Any spelling two
     /// parsers could read differently (leading zeros, hex, fewer than four parts, a
@@ -380,14 +380,19 @@ actor OmlxClient: OmlxClienting {
             throw OmlxError.emptyResponse
         }
 
+        // `URLSession` follows these on its own, so one that arrives here was refused by
+        // `RedirectGate`. It never follows any other 3xx (300, 304, 305): those, and a
+        // redirect without a target, are reported by their status below.
+        if [301, 302, 303, 307, 308].contains(http.statusCode),
+            let location = http.value(forHTTPHeaderField: "Location"), !location.isEmpty
+        {
+            let target = URL(string: location, relativeTo: http.url ?? url)
+            throw OmlxError.redirectRefused(location: target?.absoluteString ?? location)
+        }
+
         switch http.statusCode {
         case 200...299:
             return data
-        case 300...399 where http.value(forHTTPHeaderField: "Location") != nil:
-            // Only reached when `RedirectGate` refused to follow it.
-            let location = http.value(forHTTPHeaderField: "Location") ?? ""
-            let resolved = URL(string: location, relativeTo: url)?.absoluteString ?? location
-            throw OmlxError.redirectRefused(location: resolved)
         default:
             let detail = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
                 ?? String(data: data, encoding: .utf8)

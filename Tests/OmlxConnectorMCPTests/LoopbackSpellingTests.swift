@@ -46,7 +46,7 @@ final class LoopbackSpellingTests: XCTestCase {
 
     func testAmbiguousSpellingsOfALoopbackAddressAreRefused() {
         // Report row 9: a plain `inet_pton` fix would start to accept the first of these,
-        // which BSD reads as 127.13.37.42 while the resolver reads it as 87.13.37.42.
+        // which BSD's `inet_pton` reads as 127.13.37.42 and `inet_aton` as 87.13.37.42.
         for host in [
             "0127.13.37.42",
             "0127.0.0.1",

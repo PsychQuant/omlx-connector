@@ -19,8 +19,8 @@ that content stays on this machine. If 'example.com' is a machine you own and yo
 intend to send content there, set OMLX_ALLOW_REMOTE=1.
 ```
 
-A host counts as this machine only in these spellings: an address from `127.0.0.1` to
-`127.255.255.255` written as four plain decimal numbers, `localhost`, or `::1`. Look-alike
+A host counts as this machine only in these spellings: `127.0.0.1` (or another 127.x.x.x
+address written as four plain decimal numbers), `localhost`, or `[::1]`. Look-alike
 names such as `127.example.com`, and spellings that different programs read as different
 addresses (`0127.0.0.1`, `127.1`, `0x7f.0.0.1`), are refused. The same check applies to
 redirects: if the server at the configured address answers with a redirect to a host the
@@ -34,7 +34,9 @@ configuration instead: use it only to reach a machine you control.
 
 If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named, over
 plain HTTP. The guarantee then becomes whatever that host and network provide. Only
-use it for a machine you control on a network you trust.
+use it for a machine you control on a network you trust. The setting covers that host
+only: if it answers with a redirect, the redirect is followed to the same host or back to
+this machine, and refused to any other host.
 
 ## What is collected
 

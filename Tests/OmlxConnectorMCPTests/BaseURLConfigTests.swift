@@ -93,16 +93,20 @@ final class MCPBManifestUserConfigTests: XCTestCase {
         XCTAssertNil(env["OMLX_ALLOW_REMOTE"])
     }
 
-    func testNoPlatformOverrideOpensTheGate() throws {
+    func testNoPlatformOverrideOpensTheGateOrDropsTheSetting() throws {
         // PR #28 verify report, row 8: `mcp_config.platform_overrides.<platform>` can carry
-        // its own `env`, which replaces the top-level one on that platform.
+        // its own `env`, which replaces the top-level one on that platform. An empty one
+        // would therefore drop the base URL setting there.
         let server = try XCTUnwrap(manifest()["server"] as? [String: Any])
         let mcpConfig = try XCTUnwrap(server["mcp_config"] as? [String: Any])
         let overrides = mcpConfig["platform_overrides"] as? [String: Any] ?? [:]
         for (platform, value) in overrides {
             let override = try XCTUnwrap(value as? [String: Any], platform)
-            let env = override["env"] as? [String: Any] ?? [:]
+            guard let env = override["env"] as? [String: Any] else { continue }
             XCTAssertNil(env["OMLX_ALLOW_REMOTE"], "platform_overrides.\(platform) sets OMLX_ALLOW_REMOTE")
+            XCTAssertEqual(
+                env["OMLX_BASE_URL"] as? String, OmlxConfig.bundlePlaceholder,
+                "platform_overrides.\(platform) drops the base URL setting")
         }
     }
 }

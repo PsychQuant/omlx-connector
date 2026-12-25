@@ -102,7 +102,8 @@ bundle's `.sha256`.
 
 ## Testing notes
 
-The suite is fast and hermetic — no network, no oMLX required. `StubClient` fakes
+The suite is fast and needs neither oMLX nor any other machine; the redirect tests talk to
+fake servers on 127.0.0.1, on ports the system picks. `StubClient` fakes
 the `OmlxClienting` protocol. When adding a tool, add it to `defineTools()` and to
 `executeToolCall`; `testEveryDeclaredToolDispatches` will catch the second if you
 forget it.
