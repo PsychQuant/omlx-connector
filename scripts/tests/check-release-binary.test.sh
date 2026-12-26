@@ -32,24 +32,31 @@ expect() {
     fi
 }
 
+# spectra-scenario: release-binary / Every required library is listed / a program that needs only the system library
 clang plain.c -o plain
 expect plain 0 "starts without"
 
+# spectra-scenario: release-binary / The library is optional and not needed to start / an optional library and both permitted search paths
 clang plain.c -Wl,-weak_library,span.dylib -Wl,-rpath,/usr/lib/swift -Wl,-rpath,@loader_path -o optional
 expect optional 0 "starts without"
 
+# spectra-scenario: release-binary / A required library is not listed / the Swift library is required
 clang plain.c span.dylib -o required
 expect required 1 "requires /usr/lib/swift/libswiftCompatibilitySpan.dylib"
 
+# spectra-scenario: release-binary / A required library is not listed / another library is required
 clang plain.c -lsqlite3 -Wl,-needed-lsqlite3 -o unlisted
 expect unlisted 1 "requires /usr/lib/libsqlite3.dylib"
 
+# spectra-scenario: release-binary / The binary has a search path of the build machine / a search path into an application
 clang plain.c -Wl,-rpath,"/Applications/Some App.app/lib" -o search-path
 expect search-path 1 "searches for libraries in /Applications/Some App.app/lib"
 
+# spectra-scenario: release-binary / The library is optional but needed to start / a program that uses the symbol at every start
 clang uses.c -Wl,-weak_library,span.dylib -o optional-but-used
 expect optional-but-used 1 "does not start"
 
+# spectra-scenario: release-binary / The file has no required library / a text file
 echo 'not a program' > text
 expect text 1 "is ./text a macOS binary"
 

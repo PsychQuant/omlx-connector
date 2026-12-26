@@ -27,6 +27,7 @@ jobs:
       - run: swift --version
       - run: scripts/tests/check-release-binary.test.sh
       - run: scripts/build-binary.sh
+      # spectra-scenario: release-binary / The linker added a search path into Xcode / the check accepts what the build made
       - run: scripts/check-release-binary.sh dist/OmlxConnectorMCP
       - uses: actions/upload-artifact@v7
         with:
@@ -41,6 +42,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: binary
+      # spectra-scenario: release-binary / The toolchain has the library / the server starts on macOS 15
       - name: Start the server and ask for its tools
         shell: bash   # with pipefail, so that a crash after the answer counts too
         run: |

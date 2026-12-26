@@ -11,3 +11,6 @@ mcpb/server/*
 !mcpb/server/.gitkeep
 mcpb/*.mcpb
 mcpb/*.mcpb.sha256
+
+# Spectra app data
+.spectra/
