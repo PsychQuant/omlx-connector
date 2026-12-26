@@ -5,7 +5,7 @@ The release binary has to start on macOS 14 and later, although the Mac that bui
 ### Terms
 
 - A **required** library is one that the binary loads with `LC_LOAD_DYLIB`. When it is missing, macOS stops the program before any of its code runs.
-- An **optional** library is one that the binary loads with `LC_LOAD_WEAK_DYLIB`. The program can start without it.
+- An **optional** library is one that the binary loads with `LC_LOAD_WEAK_DYLIB`. When it is missing, macOS does not stop the program for that reason alone. The program can still fail when it uses something from the library.
 - A **search path** is an `LC_RPATH` entry of the binary.
 - **The build** is `scripts/build-binary.sh`. It writes `dist/OmlxConnectorMCP`. Both `scripts/build-release.sh` and the `older macOS` workflow use it.
 - **The check** is `scripts/check-release-binary.sh`. It takes the path of a binary. It exits with status 0 when it finds no problem. When it finds problems, it prints every one of them and exits with status 1. When a tool that it needs fails, it stops with a status other than 0.
@@ -56,7 +56,7 @@ The build SHALL delete every search path from `dist/OmlxConnectorMCP` except `/u
 
 ### Requirement: The check accepts only listed required libraries
 
-The check SHALL compare every required library of the binary with the list `REQUIRED_LIBRARIES` in `scripts/check-release-binary.sh`, and SHALL fail for each one that is not on it. The list holds the libraries that version 0.2.1 required. A library SHALL be added to the list only when macOS 14 has it. `libswiftCompatibilitySpan.dylib` is not on the list. The check SHALL also fail when it finds no required library, because a macOS program has at least one.
+The check SHALL compare every required library of the binary with the list `REQUIRED_LIBRARIES` in `scripts/check-release-binary.sh`, and SHALL fail for each one that is not on it. The list holds the libraries that version 0.2.1 required. Whoever adds a library to the list has to make sure that macOS 14 has it. The check cannot see this. `libswiftCompatibilitySpan.dylib` is not on the list. The check SHALL also fail when it finds no required library, because a macOS program has at least one.
 
 #### Scenario: Every required library is listed
 
