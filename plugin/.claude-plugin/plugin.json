@@ -1,6 +1,6 @@
 {
   "name": "omlx-connector",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Delegate text work to a local model on oMLX — summarize, rewrite, and classify content that must not leave your machine",
   "author": {
     "name": "Che Cheng"
