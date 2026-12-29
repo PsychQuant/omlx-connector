@@ -47,9 +47,28 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When the key con
 - **THEN** the error message contains `OMLX_TOKEN`, and contains neither `sec` followed by a line break nor `ret`
 
 ---
+
+##### Example: the program ends
+
+- **GIVEN** `OMLX_TOKEN` is `sec`, a line break and `ret`
+- **WHEN** the program is started
+- **THEN** it ends with exit status 2, sends no request, and its message contains `OMLX_TOKEN` and not `ret`
+
+#### Scenario: The program starts
+
+- **WHEN** the program is started with a usable `OMLX_TOKEN`
+- **THEN** its requests carry the key
+
+##### Example: the variable reaches the request
+
+- **GIVEN** a server on 127.0.0.1 that records the requests, and `OMLX_TOKEN` is `secret-7f3a`
+- **WHEN** the program is started with `--ping`
+- **THEN** the request has the header `Authorization: Bearer secret-7f3a`, and the output does not contain the key
+
+---
 ### Requirement: The key goes only to the configured address
 
-When there is a key, the server SHALL send it as `Authorization: Bearer <key>` with every request to the configured address. There is one exception: when the configured address uses `http` and its host is not this machine, the server SHALL NOT send the key. When a redirect is followed to a different scheme, host or port than the configured address, the redirected request SHALL NOT carry the key.
+When there is a key, the server SHALL send it as `Authorization: Bearer <key>` with every request to the configured address. There is one exception: when the configured address uses `http` and its host is not this machine, the server SHALL NOT send the key. When a redirect is followed to a different scheme, host or port than the configured address, the redirected request SHALL NOT carry the key. A request to an address on this machine SHALL NOT go through a proxy, also when one is set in the system. The server cannot tell whether the program at the configured address is oMLX.
 
 #### Scenario: oMLX runs on this machine
 
@@ -100,11 +119,24 @@ When there is a key, the server SHALL send it as `Authorization: Bearer <key>` w
 - **THEN** both requests have the header with the key
 
 ---
+
+#### Scenario: A proxy is set in the system
+
+- **WHEN** the configured address is on this machine
+- **THEN** the server connects to it directly
+
+##### Example: the settings of a connection
+
+- **GIVEN** the configured address `http://127.0.0.1:8000`
+- **WHEN** the connection is set up
+- **THEN** its list of proxies is empty, and not the one of the system
+
+---
 ### Requirement: A refused request says what to do
 
 When oMLX answers with status 401, the server SHALL report one of three causes and what to do about it, and SHALL NOT repeat the text of the server:
 
-- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX, and that oMLX can skip the check for programs on this machine;
+- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX. When the configured address is on this machine, it adds that the user can let oMLX skip the check for programs on this machine; otherwise, that the key goes to another machine only over `https`;
 - the key was sent: the message says that oMLX refused it and that `OMLX_TOKEN` has to match an API key of oMLX;
 - there is a key but it was held back: the message says why.
 
@@ -138,9 +170,17 @@ When oMLX answers with status 401, the server SHALL report one of three causes a
 - **THEN** the error says that `OMLX_TOKEN` was not sent, because the request was redirected to another address
 
 ---
+
+##### Example: no key for another machine
+
+- **GIVEN** a configured address on a host that is not this machine, a server there that answers with 401, and no key
+- **WHEN** the models are listed
+- **THEN** the error says to set `OMLX_TOKEN` and that the key goes to another machine only over `https`, and does not say that oMLX can skip the check
+
+---
 ### Requirement: Messages do not contain the key
 
-No error message of the server SHALL contain the key, also when the answer of oMLX repeats it.
+No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it, or with control characters in it. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message SHALL show only the scheme, host and port of the configured address, and so no password in it.
 
 #### Scenario: oMLX repeats the key in an error
 
@@ -152,3 +192,21 @@ No error message of the server SHALL contain the key, also when the answer of oM
 - **GIVEN** a server that answers with status 500 and the text `bad header: Bearer secret-7f3a`, and the key `secret-7f3a`
 - **WHEN** the models are listed
 - **THEN** the error contains `bad header: Bearer [OMLX_TOKEN]` and does not contain `secret-7f3a`
+
+##### Example: other spellings of the key
+
+- **GIVEN** a key with a quotation mark, a backslash and a slash in it
+- **WHEN** an error of oMLX has that key with a control character inside, or as raw JSON with the characters escaped
+- **THEN** the message shows `[OMLX_TOKEN]` in its place
+
+##### Example: a redirect that repeats the key
+
+- **GIVEN** a server that redirects to `http://u:p@sso.example:81/in?t=` followed by the key
+- **WHEN** the models are listed
+- **THEN** the error names `http://sso.example:81`, and contains neither the key, nor `u:p`, nor `/in`
+
+##### Example: a password in the address
+
+- **GIVEN** the configured address `http://user:pass@127.0.0.1`, and a server there that answers with 401
+- **WHEN** the models are listed, with and without a key
+- **THEN** the error names `http://127.0.0.1` with the port, and does not contain `pass@`
