@@ -52,8 +52,12 @@ final class OmlxConnectorServer {
     }
 
     func run() async throws {
-        try await server.start(transport: transport)
+        try await start(on: transport)
         await server.waitUntilCompleted()
+    }
+
+    func start(on transport: any Transport) async throws {
+        try await server.start(transport: transport)
     }
 
     // MARK: - Tool definitions
@@ -568,13 +572,24 @@ final class OmlxConnectorServer {
         return try render(result, extra: ["task": "complete"])
     }
 
+    /// Line breaks and characters that a person who approves the call does not see.
+    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned: return true
+        default: return false
+        }
+    }
+
     private func handleTranslate(
         _ args: [String: Value], progress: @escaping @Sendable (Int, Int) async -> Void
     ) async throws -> String {
         guard let language = args["language"]?.stringValue, !Translation.isBlank(language) else {
             throw ToolError.invalidParameter("language is required")
         }
-        guard language.count <= Translation.maxLanguageCharacters, !language.contains(where: \.isNewline) else {
+        // Scalars, not characters: invisible ones hide inside a character.
+        guard language.unicodeScalars.count <= Translation.maxLanguageCharacters,
+            !language.unicodeScalars.contains(where: Self.isInvisible)
+        else {
             throw ToolError.invalidParameter("language must be the name of a language")
         }
         guard let files = try files(in: args) else {

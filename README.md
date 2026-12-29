@@ -85,7 +85,8 @@ your categories. It holds no text, no category and no quote from an error.
 The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folders there are
 fine), because programs take settings from such files. On a disk without access rights, such as
 exFAT, others who use the disk can read the file. `local_classify` writes JSON with the
-category in it; the other tools write the plain result.
+category in it. `local_translate` writes an HTML page, and its reply also
+[counts and lists pages](#translating-a-document). The other tools write the plain result.
 
 What this does not do:
 
@@ -261,12 +262,14 @@ progress, so Claude Code does not give up on it.
 
 Claude gets the two paths, the size of the input, the numbers of pages and parts, which of them
 failed, were cut off or have numbers to check, the model and the time. It gets nothing of the
-text.
+text. An agent that goes looking can still learn a little from the lists, because it chooses
+`language`: look at that word when you approve the call. The page asks browsers not to
+translate it, because Chrome would send the text to Google.
 
 It sends four pages at a time and allows each 10 minutes, or `OMLX_TIMEOUT` if that is
-longer. The file is written at the end: when the call is cancelled, there is none. One call takes at
-most 2,000 parts of up to 2,500 characters. Set `OMLX_MODEL`, or name a model: without either, the first loaded model is used, and
-that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
+longer. The file is written at the end: when the call is cancelled, there is none. One call
+takes at most 2,000 parts of up to 2,500 characters. Set `OMLX_MODEL`, or name a model:
+without either, the first loaded model is used, and that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
 
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
 test for deciding *when* work belongs on a local model rather than leaving it to

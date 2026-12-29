@@ -7,7 +7,7 @@ enum Translation {
     static let maxPartCharacters = 2500
     static let parallelRequests = 4
     /// A model for embeddings or speech refuses every text, with the status of a bad text.
-    static let refusalsBeforeGivingUp = 3
+    static let failuresBeforeGivingUp = 3
     /// About 1,000 pages: several hours of work. More is a mistake, or a file made to hurt.
     static let maxParts = 2000
     static let maxLanguageCharacters = 60
@@ -104,7 +104,7 @@ enum Translation {
     /// `progress` gets the numbers of finished parts and of all parts, after each part.
     static func run(
         _ parts: [Part], language: String, model: String?, client: any OmlxClienting,
-        progress: @Sendable (Int, Int) async -> Void = { _, _ in }
+        progress: @Sendable (Int, Int) async -> Void
     ) async throws -> (outcomes: [Outcome], model: String) {
         var outcomes = [Outcome](repeating: .blank, count: parts.count)
         let todo = parts.indices.filter { !isBlank(parts[$0].text) }
@@ -113,44 +113,54 @@ enum Translation {
         var finished = 0
 
         var used: String?
-        var refused: [Error] = []
+        var failures = 0
+        var lastError: Error = OmlxError.emptyResponse
         while used == nil, let index = queue.next() {
             do {
                 let result = try await request(parts[index], language: language, model: model, client: client)
                 used = result.model
                 outcomes[index] = outcome(of: result, for: parts[index])
             } catch {
-                refused.append(error)
-                guard concernsOnePart(error), refused.count < refusalsBeforeGivingUp else { throw error }
+                try Task.checkCancellation()
+                failures += 1
+                guard concernsOnePart(error) || failures > 1, failures < failuresBeforeGivingUp else { throw error }
+                lastError = error
                 outcomes[index] = .failed(describeForDisplay(error))
             }
             finished += 1
             await progress(finished, todo.count)
         }
-        guard let used else { throw refused[0] }
+        guard let used else { throw lastError }
 
         var unanswered = 0
+        var running = 0
         await withTaskGroup(of: (Int, Outcome, Bool).self) { group in
-            func addNext() {
-                // Four in a row that are not about their text: the server has gone.
-                guard !Task.isCancelled, unanswered < parallelRequests, let index = queue.next() else { return }
-                group.addTask {
-                    do {
-                        let result = try await request(
-                            parts[index], language: language, model: used, client: client)
-                        return (index, outcome(of: result, for: parts[index]), true)
-                    } catch {
-                        return (index, .failed(describeForDisplay(error)), concernsOnePart(error))
+            func fill() {
+                // Four in a row that are not about their text: the server has gone. It is back
+                // when a request that is still running succeeds.
+                while running < parallelRequests, unanswered < parallelRequests, !Task.isCancelled,
+                    let index = queue.next()
+                {
+                    running += 1
+                    group.addTask {
+                        do {
+                            let result = try await request(
+                                parts[index], language: language, model: used, client: client)
+                            return (index, outcome(of: result, for: parts[index]), true)
+                        } catch {
+                            return (index, .failed(describeForDisplay(error)), concernsOnePart(error))
+                        }
                     }
                 }
             }
-            for _ in 0..<parallelRequests { addNext() }
+            fill()
             for await (index, outcome, answered) in group {
                 outcomes[index] = outcome
+                running -= 1
                 unanswered = answered ? 0 : unanswered + 1
                 finished += 1
                 await progress(finished, todo.count)
-                addNext()
+                fill()
             }
         }
 
@@ -234,14 +244,16 @@ enum Translation {
             func startsWord(at position: Int) -> Bool {
                 guard position > 0 else { return true }
                 let before = characters[position - 1]
-                return !(before.isLetter || before.isNumber || ")]}.".contains(before))
+                // Chinese and Japanese put no space before a number: `相關為-0.45`.
+                let isWordLetter = before.isLetter && before.unicodeScalars.first!.value < 0x530
+                return !(isWordLetter || before.isNumber || ")]}.".contains(before))
             }
             if start > 0, characters[start - 1] == ".", startsWord(at: start - 1) {
                 start -= 1
                 number = "." + number
             }
             // `pdftotext` writes a minus as a hyphen, a real minus or an en dash.
-            if start > 0, "-−–".contains(characters[start - 1]), startsWord(at: start - 1) {
+            if start > 0, "-−–－‐".contains(characters[start - 1]), startsWord(at: start - 1) {
                 number = "-" + number
             }
             found.append(number)
@@ -286,7 +298,8 @@ enum Translation {
         }
         return """
             <!DOCTYPE html>
-            <html><head><meta charset="utf-8">
+            <html translate="no"><head><meta charset="utf-8">
+            <meta name="google" content="notranslate">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
             <meta name="viewport" content="width=device-width">
             <title>\(escape(title))</title>

@@ -9,10 +9,12 @@ final class TranslationTests: XCTestCase {
 
     /// "Translates" by putting `T:` in front, after what `behave` decides for the text.
     private actor FakeModel: OmlxClienting {
-        enum Behaviour: Sendable { case normal, cutOff, fails(OmlxError), answers(String) }
+        enum Behaviour: Sendable { case normal, slow, cutOff, fails(OmlxError), answers(String) }
 
         private(set) var requests: [(prompt: String, system: String?, model: String?)] = []
         private(set) var mostAtOnce = 0
+        private(set) var mostAtOnceAfterSlow = 0
+        private var slowIsDone = false
         private var running = 0
         private let behave: @Sendable (String) -> Behaviour
 
@@ -27,6 +29,7 @@ final class TranslationTests: XCTestCase {
             requests.append((prompt, system, model))
             running += 1
             mostAtOnce = max(mostAtOnce, running)
+            if slowIsDone { mostAtOnceAfterSlow = max(mostAtOnceAfterSlow, running) }
             defer { running -= 1 }
             // Later parts finish first, so an order by arrival would be wrong.
             try? await Task.sleep(nanoseconds: UInt64(max(1, 12 - requests.count)) * 3_000_000)
@@ -34,6 +37,9 @@ final class TranslationTests: XCTestCase {
             var reason = "stop"
             switch behave(prompt) {
             case .normal: break
+            case .slow:
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                slowIsDone = true
             case .cutOff: reason = "length"
             case .fails(let error): throw error
             case .answers(let other): text = other
@@ -223,15 +229,17 @@ final class TranslationTests: XCTestCase {
 
     // spectra-scenario: file-translation / A part fails / the server disappears
     func testWhenTheServerDisappearsTheRestIsNotSent() async throws {
-        let model = FakeModel { $0.contains("good") ? .normal : .fails(.serverUnreachable(baseURL: "http://127.0.0.1:1")) }
-        let text = (["good"] + (2...40).map(String.init)).joined(separator: "\u{0C}")
+        let model = FakeModel {
+            ["good": .normal, "late": .slow][$0] ?? .fails(.serverUnreachable(baseURL: "http://127.0.0.1:1"))
+        }
+        let text = (["good", "late"] + (3...40).map(String.init)).joined(separator: "\u{0C}")
         let result = try await translate(text, with: model)
         XCTAssertFalse(result.failed, result.reply)
-        XCTAssertEqual((try fields(result.reply)["failed"] as? [String])?.count, 39)
+        XCTAssertEqual((try fields(result.reply)["failed"] as? [String])?.count, 38)
         let html = try XCTUnwrap(result.html)
-        XCTAssertTrue(html.contains("T:good") && html.contains("Not translated: Not sent"))
+        XCTAssertTrue(html.contains("T:good") && html.contains("T:late") && html.contains("Not translated: Not sent"))
         let count = await model.requests.count
-        XCTAssertLessThan(count, 12)
+        XCTAssertLessThan(count, 16)
     }
 
     // spectra-scenario: file-translation / A part fails / a model that refuses every text
@@ -241,6 +249,44 @@ final class TranslationTests: XCTestCase {
         XCTAssertTrue(result.failed && result.reply.contains("HTTP 400"), result.reply)
         let count = await model.requests.count
         XCTAssertEqual(count, 3)
+    }
+
+    // spectra-scenario: file-translation / A translation takes long / the client gets it
+    func testTheClientGetsProgressWhenItAsksForIt() async throws {
+        let (clientSide, serverSide) = await InMemoryTransport.createConnectedPair()
+        let model = FakeModel()
+        let server = await OmlxConnectorServer(client: model, translationClient: model)
+        try await server.start(on: serverSide)
+        actor Log {
+            private(set) var steps: [ProgressNotification.Parameters] = []
+            func add(_ step: ProgressNotification.Parameters) { steps.append(step) }
+        }
+        let log = Log()
+        let client = Client(name: "test", version: "1")
+        await client.onNotification(ProgressNotification.self) { await log.add($0.params) }
+        try await client.connect(transport: clientSide)
+        try "a\u{0C}b\u{0C}c".write(toFile: path("in.txt"), atomically: true, encoding: .utf8)
+        for (output, meta) in [("1.html", nil), ("2.html", Metadata(progressToken: .string("t")))] {
+            let result: (content: [Tool.Content], isError: Bool?) = try await client.callTool(
+                name: "local_translate",
+                arguments: [
+                    "input_path": .string(path("in.txt")), "output_path": .string(path(output)), "language": "x",
+                ], meta: meta)
+            XCTAssertNotEqual(result.isError, true)
+        }
+        for _ in 0..<100 where await log.steps.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
+        let steps = await log.steps
+        XCTAssertEqual(steps, [1.0, 2, 3].map { ProgressNotification.Parameters(progressToken: .string("t"), progress: $0, total: 3) })
+        await client.disconnect()
+    }
+
+    // spectra-scenario: file-translation / A part fails / a bad start
+    func testATimeoutAfterARefusalIsNotTheEnd() async throws {
+        let model = FakeModel {
+            ["1": .fails(.httpError(status: 400, message: "")), "2": .fails(.timedOut(baseURL: "http://127.0.0.1:1", seconds: 1))][$0] ?? .normal
+        }
+        let result = try await translate((1...9).map(String.init).joined(separator: "\u{0C}"), with: model)
+        XCTAssertEqual(try fields(result.reply)["failed"] as? [String], ["1", "2"])
     }
 
     // spectra-scenario: file-translation / A translation takes long / progress
@@ -261,6 +307,18 @@ final class TranslationTests: XCTestCase {
     func testAnAnswerOfWhiteSpaceIsMarkedAsFailed() async throws {
         let result = try await translate("a\u{0C}b", with: FakeModel { $0 == "b" ? .answers(" \n") : .normal })
         XCTAssertEqual(try fields(result.reply)["failed"] as? [String], ["2"])
+    }
+
+    // spectra-scenario: file-translation / A part fails / a short outage
+    func testAfterAShortOutageTheRestIsSent() async throws {
+        let model = FakeModel { page in
+            if page == "2" { return .slow }
+            return (3...8).contains(Int(page)!) ? .fails(.serverUnreachable(baseURL: "http://127.0.0.1:1")) : .normal
+        }
+        let result = try await translate((1...40).map(String.init).joined(separator: "\u{0C}"), with: model)
+        XCTAssertEqual(try fields(result.reply)["failed"] as? [String], (3...8).map(String.init))
+        let most = await model.mostAtOnceAfterSlow
+        XCTAssertEqual(most, 4)
     }
 
     // spectra-scenario: file-translation / A part fails / the server cannot be used
@@ -313,8 +371,9 @@ final class TranslationTests: XCTestCase {
             ("p = 0.05, N = 1,234.", "p = 0.5，N = 1234。", ["0.05", "1,234"]),
             ("p < .001 in 2 of 2", "p < .001，2 之中", ["2"]),
             ("Fig. 3. See 4.", "圖 3。見 4。", []),
-            ("r = -0.45", "r = 0.45", ["-0.45"]), ("r = -0.45, 10^-5", "r = −0.45，10^–5", []),
+            ("r = -0.45", "r = 0.45", ["-0.45"]), ("r = -0.45, 10^-5", "r = −0.45，10^–5", []), ("-0.45", "－0.45", []),
             ("Fig.3 and p.12, shown.5 (al.2019)", "圖3、第12頁、5（2019）", []),
+            ("The r was -0.45, p = .05", "相關為-0.45，p值為.05", []), ("相關為-0.45", "The r was 0.45", ["-0.45"]),
             ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]
         for (original, translation, missing) in rows {
@@ -333,6 +392,7 @@ final class TranslationTests: XCTestCase {
             title: raw, language: raw, model: raw, parts: [.init(label: raw, text: raw), .init(label: "2", text: "t")],
             outcomes: [.failed(raw), .translated(raw, cutOff: true, missingNumbers: [raw])], hasPages: true)
         XCTAssertFalse(html.contains("<i>"))
+        XCTAssertTrue(html.contains("<html translate=\"no\">") && html.contains("content=\"notranslate\""))
         XCTAssertEqual(html.components(separatedBy: "&lt;i&gt;x&lt;/i&gt;").count, 1 + 9)
     }
 
@@ -353,6 +413,7 @@ final class TranslationTests: XCTestCase {
             (["language": .string(" ")], "language is required"),
             (["language": .string(String(repeating: "x", count: 61))], "must be the name of a language"),
             (["language": .string("English\nand more")], "must be the name of a language"),
+            (["language": .string("English\u{E0041}\u{E0042}")], "must be the name of a language"),
             (["output_path": .string(path("out.md"))], "must end with .html"),
             (["output_path": .null], "output_path is required"),
             (["output_path": .string(path("in.txt"))], "already exists"),
