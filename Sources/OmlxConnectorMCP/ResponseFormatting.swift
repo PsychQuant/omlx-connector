@@ -51,6 +51,26 @@ func describeForDisplay(_ error: Error) -> String {
     return sanitizeErrorMessage(error.localizedDescription)
 }
 
+/// The error of a request whose text came from a file (#47), without any text that oMLX or
+/// the system wrote: an answer can quote the request, and the caller is a cloud model.
+func withoutServerText(_ error: Error) -> Error {
+    switch error {
+    case OmlxError.httpError(let status, _):
+        return OmlxError.httpError(status: status, message: withheldServerText)
+    case OmlxError.redirectRefused:
+        return OmlxError.redirectRefused(location: "an address that is not shown")
+    case is TrustedErrorMessage:
+        return error
+    default:
+        let system = error as NSError
+        return OmlxError.requestFailed("\(system.domain) \(system.code)")
+    }
+}
+
+private let withheldServerText =
+    "the text of the error is not shown, because it can quote the file. The user can look in "
+    + "the log of oMLX. If the content is confidential, do not read that log yourself."
+
 /// Serialize a JSON payload with stable key order.
 ///
 /// The `isValidJSONObject` pre-check is not redundant: `JSONSerialization` raises

@@ -76,6 +76,7 @@ error, the tools just never appear.
 main.swift          flags, config resolution, startup guards
 Server.swift        tool definitions + handlers (dispatch is `internal`, tests assert coverage)
 OmlxClient.swift    actor; single HTTP choke point; loopback enforcement
+TextFile.swift      reads the input file and creates the output file of a file call
 ResponseFormatting  formatJSON / error sanitization / TrustedErrorMessage
 Version.swift       single source of truth
 ```
@@ -92,6 +93,15 @@ Conventions worth keeping:
 - **`TrustedErrorMessage`** marks errors whose text we authored. Anything else
   (notably `URLError`) is sanitized before display; system-generated strings are not
   trusted into logs.
+
+## What a file call may reply
+
+The caller is a cloud model. When a tool gets `input_path` and `output_path`, its reply and
+its errors must hold nothing of the content: not the result, not the reasoning, not a
+category, not the text of an error from oMLX, which can quote the request. The list of reply
+fields is closed, and `FileDelegationTests` fails when one is added. The spec is
+`docs/spectra/specs/file-delegation/`. Do not write in a description that text passed as a
+parameter stays on this machine: it does not.
 
 ## The loopback constraint
 

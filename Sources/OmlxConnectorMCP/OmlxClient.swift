@@ -182,11 +182,13 @@ enum OmlxError: LocalizedError {
     case invalidConfiguration(String)
     case nonLoopbackRefused(host: String)
     case serverUnreachable(baseURL: String)
+    case timedOut(baseURL: String, seconds: TimeInterval)
     case redirectRefused(location: String)
     case apiKeyRequired(baseURL: String, onThisMachine: Bool = true)
     case apiKeyRefused(baseURL: String)
     case apiKeyHeldBack(reason: String)
     case httpError(status: Int, message: String)
+    case requestFailed(_ what: String)
     case emptyResponse
     case noModelsAvailable
 
@@ -204,6 +206,12 @@ enum OmlxError: LocalizedError {
             return """
                 No oMLX server responding at \(baseURL). Start it with `open -a oMLX` (or \
                 `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL.
+                """
+        case .timedOut(let baseURL, let seconds):
+            return """
+                oMLX at \(baseURL) did not answer within \(String(format: "%g", seconds)) seconds. \
+                It may be busy, or a text too long for it. Set OMLX_TIMEOUT to a larger number of \
+                seconds, or use a shorter text.
                 """
         case .redirectRefused(let location):
             return """
@@ -231,6 +239,8 @@ enum OmlxError: LocalizedError {
             return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"
         case .httpError(let status, let message):
             return "oMLX returned HTTP \(status): \(message)"
+        case .requestFailed(let what):
+            return "The request to oMLX failed (\(what))."
         case .emptyResponse:
             return "oMLX returned no content. The model may have produced only reasoning output; try raising max_tokens."
         case .noModelsAvailable:
@@ -323,6 +333,7 @@ actor OmlxClient: OmlxClienting {
     private let decoder = JSONDecoder()
     private let configuredModel: String?
     private let authToken: String?
+    private let timeout: TimeInterval
 
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
     private var cachedFallbackModel: String?
@@ -336,6 +347,7 @@ actor OmlxClient: OmlxClienting {
         self.baseURL = baseURL
         self.configuredModel = configuredModel
         self.authToken = authToken
+        self.timeout = timeout
 
         // The delegate is what keeps a redirect from carrying the prompt past the gate.
         self.session = URLSession(
@@ -453,7 +465,10 @@ actor OmlxClient: OmlxClienting {
             // URLError's own message does not say so. Translate before it reaches
             // the user, who would otherwise see "Could not connect to the server."
             switch urlError.code {
-            case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .timedOut:
+            case .timedOut:
+                throw OmlxError.timedOut(
+                    baseURL: OmlxConfig.displayAddress(baseURL), seconds: timeout)
+            case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
                 throw OmlxError.serverUnreachable(baseURL: baseURL.absoluteString)
             default:
                 throw urlError

@@ -8,6 +8,25 @@ private let outputOnlyRule =
     "Output only the requested result. No preamble, no explanation of what you did, "
     + "no meta-commentary, no markdown fences unless the result is itself code."
 
+/// What the two forms of a call protect (#47). The caller is a cloud model, so a text in
+/// a parameter has already left this machine.
+private let confidentialityNote = """
+    For text that must not reach a cloud model, give input_path and output_path instead of \
+    the text, and read neither file: text that you pass or read has already been sent to the \
+    model that you run on. The reply then holds no content, and the user opens the result.
+    """
+
+/// The text a tool works on, and the two paths when it came from a file.
+private struct Source {
+    struct Files {
+        let input: String
+        let output: String
+    }
+
+    let text: String
+    let files: Files?
+}
+
 final class OmlxConnectorServer {
     private let server: Server
     private let transport: StdioTransport
@@ -38,15 +57,26 @@ final class OmlxConnectorServer {
     static func defineTools() -> [Tool] {
         // openWorldHint is true throughout: every call reaches a separate process.
         let readOnlyLocal = Tool.Annotations(readOnlyHint: true, openWorldHint: true)
+        // With `output_path` these create a file. They never replace one.
+        let mayCreateFile = Tool.Annotations(
+            readOnlyHint: false, destructiveHint: false, openWorldHint: true)
+        let inputPath: Value = .object([
+            "type": .string("string"),
+            "description": .string(
+                "Path of a UTF-8 text file to work on, instead of passing the text. Absolute, or "
+                    + "starting with ~/. Needs output_path.")
+        ])
+        let outputPath: Value = .object([
+            "type": .string("string"),
+            "description": .string(
+                "Path of a new file for the result. It must not exist yet. Only with input_path.")
+        ])
 
         return [
             Tool(
                 name: "local_summarize",
                 description: """
-                    Summarize text using a model running on THIS machine, so the content is \
-                    never sent to any cloud API. Use this whenever the text must not leave the \
-                    machine — third-party transcripts and recordings, unpublished research, \
-                    student or client data, anything covered by a confidentiality obligation. \
+                    Summarize text with a model running on this machine. \(confidentialityNote) \
                     Slower than summarizing directly (seconds, and up to a minute if the model \
                     has to load), so prefer it for content that requires it rather than for speed.
                     """,
@@ -55,8 +85,10 @@ final class OmlxConnectorServer {
                     "properties": .object([
                         "text": .object([
                             "type": .string("string"),
-                            "description": .string("The text to summarize.")
+                            "description": .string("The text to summarize. Not together with input_path.")
                         ]),
+                        "input_path": inputPath,
+                        "output_path": outputPath,
                         "max_sentences": .object([
                             "type": .string("integer"),
                             "description": .string("Target length in sentences. Default 3.")
@@ -76,27 +108,28 @@ final class OmlxConnectorServer {
                             "description": .string("Override the model id. Use local_models to see options.")
                         ])
                     ]),
-                    "required": .array([.string("text")])
+                    "required": .array([])
                 ]),
-                annotations: readOnlyLocal
+                annotations: mayCreateFile
             ),
 
             Tool(
                 name: "local_rewrite",
                 description: """
-                    Rewrite text according to an instruction, using a model running on THIS \
-                    machine so the content never leaves it. Suited to cleaning up ASR \
-                    transcripts, fixing recognition errors, adjusting tone, or reformatting — \
-                    the cases where the raw text is confidential but the result is needed. \
-                    Give the instruction in the same spirit you would give a human editor.
+                    Rewrite text according to an instruction, with a model running on this \
+                    machine. Suited to cleaning up ASR transcripts, fixing recognition errors, \
+                    adjusting tone, or reformatting. \(confidentialityNote) Give the instruction \
+                    in the same spirit you would give a human editor.
                     """,
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
                         "text": .object([
                             "type": .string("string"),
-                            "description": .string("The text to rewrite.")
+                            "description": .string("The text to rewrite. Not together with input_path.")
                         ]),
+                        "input_path": inputPath,
+                        "output_path": outputPath,
                         "instruction": .object([
                             "type": .string("string"),
                             "description": .string(
@@ -111,26 +144,28 @@ final class OmlxConnectorServer {
                             "description": .string("Override the model id.")
                         ])
                     ]),
-                    "required": .array([.string("text"), .string("instruction")])
+                    "required": .array([.string("instruction")])
                 ]),
-                annotations: readOnlyLocal
+                annotations: mayCreateFile
             ),
 
             Tool(
                 name: "local_classify",
                 description: """
-                    Assign text to one of a set of categories, using a model running on THIS \
-                    machine so the content never leaves it. Useful for triaging confidential \
-                    material in bulk — routing messages, tagging transcript segments, sorting \
-                    records — where sending each item to a cloud model is not acceptable.
+                    Assign text to one of a set of categories, with a model running on this \
+                    machine: routing messages, tagging transcript segments, sorting records. \
+                    \(confidentialityNote) With a file, the output file holds the category as JSON, and the \
+                    reply does not name it.
                     """,
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
                         "text": .object([
                             "type": .string("string"),
-                            "description": .string("The text to classify.")
+                            "description": .string("The text to classify. Not together with input_path.")
                         ]),
+                        "input_path": inputPath,
+                        "output_path": outputPath,
                         "categories": .object([
                             "type": .string("array"),
                             "items": .object(["type": .string("string")]),
@@ -141,15 +176,17 @@ final class OmlxConnectorServer {
                             "description": .string("Override the model id.")
                         ])
                     ]),
-                    "required": .array([.string("text"), .string("categories")])
+                    "required": .array([.string("categories")])
                 ]),
-                annotations: readOnlyLocal
+                annotations: mayCreateFile
             ),
 
             Tool(
                 name: "local_complete",
                 description: """
-                    Send an arbitrary prompt to a model running on THIS machine. The escape \
+                    Send an arbitrary prompt to a model running on this machine. With \
+                    input_path, the text of that file follows the prompt, and the answer goes to \
+                    output_path. \(confidentialityNote) The escape \
                     hatch for local work that the task-specific tools do not cover; prefer \
                     local_summarize / local_rewrite / local_classify when they fit, since they \
                     carry better defaults. Reasoning is off by default because it costs several \
@@ -160,8 +197,11 @@ final class OmlxConnectorServer {
                     "properties": .object([
                         "prompt": .object([
                             "type": .string("string"),
-                            "description": .string("The user message.")
+                            "description": .string(
+                                "The user message. With input_path: what to do with the text of the file.")
                         ]),
+                        "input_path": inputPath,
+                        "output_path": outputPath,
                         "system": .object([
                             "type": .string("string"),
                             "description": .string("Optional system message.")
@@ -187,7 +227,7 @@ final class OmlxConnectorServer {
                     ]),
                     "required": .array([.string("prompt")])
                 ]),
-                annotations: readOnlyLocal
+                annotations: mayCreateFile
             ),
 
             Tool(
@@ -248,10 +288,86 @@ final class OmlxConnectorServer {
         }
     }
 
-    private func handleSummarize(_ args: [String: Value]) async throws -> String {
-        guard let text = args["text"]?.stringValue, !text.isEmpty else {
-            throw ToolError.invalidParameter("text is required")
+    /// The value of a parameter that has to be a non-empty string when it is there at all.
+    /// A path of the wrong type must not be ignored: the call would then do something else
+    /// than it says.
+    private func path(_ name: String, in args: [String: Value]) throws -> String? {
+        guard let value = args[name], !value.isNull else { return nil }
+        guard let raw = value.stringValue, !raw.isEmpty else {
+            throw ToolError.invalidParameter("\(name) must be a non-empty string")
         }
+        return try TextFile.path(raw, parameter: name)
+    }
+
+    /// The two paths, checked, or `nil` when the call uses none.
+    private func files(in args: [String: Value]) throws -> Source.Files? {
+        let input = try path("input_path", in: args)
+        let output = try path("output_path", in: args)
+        switch (input, output) {
+        case (nil, nil): return nil
+        case (nil, _?): throw ToolError.invalidParameter("output_path goes only with input_path")
+        case (_?, nil):
+            throw ToolError.invalidParameter(
+                "output_path is required with input_path: the result goes there and not into the reply")
+        case (let input?, let output?):
+            try TextFile.checkOutput(output)
+            return .init(input: input, output: output)
+        }
+    }
+
+    /// The text of a tool that takes either `text` or `input_path`.
+    private func source(in args: [String: Value]) throws -> Source {
+        let text = args["text"]?.stringValue ?? ""
+        let hasText = args["text"].map { !$0.isNull && $0.stringValue != "" } ?? false
+        guard let files = try files(in: args) else {
+            guard !text.isEmpty else { throw ToolError.invalidParameter("text or input_path is required") }
+            return Source(text: text, files: nil)
+        }
+        guard !hasText else {
+            throw ToolError.invalidParameter("give either text or input_path, not both")
+        }
+        return Source(text: try TextFile.read(files.input), files: files)
+    }
+
+    /// Asks the model. When the text came from a file, no word of the answer of the server
+    /// goes into an error: it can quote the request.
+    private func complete(
+        _ source: Source, prompt: String, system: String?, model: String?, maxTokens: Int,
+        temperature: Double?, thinking: Bool = false
+    ) async throws -> CompletionResult {
+        do {
+            return try await client.complete(
+                prompt: prompt, system: system, model: model, maxTokens: maxTokens,
+                temperature: temperature, thinking: thinking)
+        } catch where source.files != nil {
+            throw withoutServerText(error)
+        }
+    }
+
+    /// Writes `result` to the output file, and returns a reply that says nothing about the
+    /// content. That includes its size: the caller wrote the question, so the size of "yes"
+    /// or "no" is the answer.
+    private func finish(
+        _ result: CompletionResult, output: String, task: String, source: Source,
+        files: Source.Files, extra: [String: Any] = [:]
+    ) throws -> String {
+        try TextFile.write(output.hasSuffix("\n") ? output : output + "\n", to: files.output)
+        var payload: [String: Any] = extra
+        payload["task"] = task
+        payload["input_path"] = files.input
+        payload["output_path"] = files.output
+        payload["input_characters"] = source.text.count
+        let cutOff = result.finishReason == "length"
+        payload["cut_off"] = cutOff
+        payload["model"] = result.model
+        payload["elapsed_seconds"] = result.elapsedSeconds ?? NSNull()
+        payload["note"] = "If the content is confidential, read neither file. Tell the user where the result is."
+            + (cutOff ? " Say that the end is missing." : "")
+        return try formatJSON(payload)
+    }
+
+    private func handleSummarize(_ args: [String: Value]) async throws -> String {
+        let source = try source(in: args)
         let sentences = args["max_sentences"]?.intValue ?? 3
         guard sentences > 0 else {
             throw ToolError.invalidParameter("max_sentences must be positive")
@@ -267,24 +383,25 @@ final class OmlxConnectorServer {
             instruction += " Write the summary in the same language as the input."
         }
 
-        let result = try await client.complete(
-            prompt: "\(instruction)\n\n---\n\(text)",
+        let result = try await complete(
+            source,
+            prompt: "\(instruction)\n\n---\n\(source.text)",
             system: outputOnlyRule,
             model: args["model"]?.stringValue,
             maxTokens: max(256, sentences * 120),
-            temperature: nil,
-            thinking: false
+            temperature: nil
         )
+        if let files = source.files {
+            return try finish(result, output: result.text, task: "summarize", source: source, files: files)
+        }
         return try render(result, extra: ["task": "summarize"])
     }
 
     private func handleRewrite(_ args: [String: Value]) async throws -> String {
-        guard let text = args["text"]?.stringValue, !text.isEmpty else {
-            throw ToolError.invalidParameter("text is required")
-        }
         guard let instruction = args["instruction"]?.stringValue, !instruction.isEmpty else {
             throw ToolError.invalidParameter("instruction is required")
         }
+        let source = try source(in: args)
 
         var directive = "Rewrite the text below. Instruction: \(instruction)"
         if let language = args["language"]?.stringValue, !language.isEmpty {
@@ -293,23 +410,23 @@ final class OmlxConnectorServer {
 
         // A rewrite is at least as long as the input, so the cap is derived from it
         // rather than fixed. Roughly 4 characters per token, doubled for headroom.
-        let budget = min(8192, max(512, text.count / 2))
+        let budget = min(8192, max(512, source.text.count / 2))
 
-        let result = try await client.complete(
-            prompt: "\(directive)\n\n---\n\(text)",
+        let result = try await complete(
+            source,
+            prompt: "\(directive)\n\n---\n\(source.text)",
             system: outputOnlyRule,
             model: args["model"]?.stringValue,
             maxTokens: budget,
-            temperature: nil,
-            thinking: false
+            temperature: nil
         )
+        if let files = source.files {
+            return try finish(result, output: result.text, task: "rewrite", source: source, files: files)
+        }
         return try render(result, extra: ["task": "rewrite"])
     }
 
     private func handleClassify(_ args: [String: Value]) async throws -> String {
-        guard let text = args["text"]?.stringValue, !text.isEmpty else {
-            throw ToolError.invalidParameter("text is required")
-        }
         guard let rawCategories = args["categories"]?.arrayValue else {
             throw ToolError.invalidParameter("categories is required")
         }
@@ -322,6 +439,7 @@ final class OmlxConnectorServer {
         guard categories.count >= 2 else {
             throw ToolError.invalidParameter("categories needs at least two entries")
         }
+        let source = try source(in: args)
 
         let list = categories.map { "- \($0)" }.joined(separator: "\n")
         let prompt = """
@@ -331,16 +449,16 @@ final class OmlxConnectorServer {
             Reply with the category name alone, copied exactly as written above.
 
             ---
-            \(text)
+            \(source.text)
             """
 
-        let result = try await client.complete(
+        let result = try await complete(
+            source,
             prompt: prompt,
             system: outputOnlyRule,
             model: args["model"]?.stringValue,
             maxTokens: 64,
-            temperature: 0,
-            thinking: false
+            temperature: 0
         )
 
         // Local models sometimes decorate the answer ("Category: X", quotes, a
@@ -350,7 +468,7 @@ final class OmlxConnectorServer {
         let matched = categories.first { raw.localizedCaseInsensitiveContains($0) }
 
         let categoryValue: Any = matched ?? NSNull()
-        return try formatJSON([
+        let answer = try formatJSON([
             "task": "classify",
             "category": categoryValue,
             "matched": matched != nil,
@@ -358,6 +476,12 @@ final class OmlxConnectorServer {
             "model": result.model,
             "elapsed_seconds": result.elapsedSeconds ?? NSNull()
         ])
+        if let files = source.files {
+            return try finish(
+                result, output: answer, task: "classify", source: source, files: files,
+                extra: ["matched": matched != nil])
+        }
+        return answer
     }
 
     private func handleComplete(_ args: [String: Value]) async throws -> String {
@@ -369,15 +493,21 @@ final class OmlxConnectorServer {
         guard maxTokens > 0 else {
             throw ToolError.invalidParameter("max_tokens must be positive")
         }
+        let files = try files(in: args)
+        let source = Source(text: try files.map { try TextFile.read($0.input) } ?? prompt, files: files)
 
-        let result = try await client.complete(
-            prompt: prompt,
+        let result = try await complete(
+            source,
+            prompt: files == nil ? prompt : "\(prompt)\n\n---\n\(source.text)",
             system: args["system"]?.stringValue,
             model: args["model"]?.stringValue,
             maxTokens: maxTokens,
             temperature: args["temperature"]?.doubleValue,
             thinking: thinking
         )
+        if let files {
+            return try finish(result, output: result.text, task: "complete", source: source, files: files)
+        }
         return try render(result, extra: ["task": "complete"])
     }
 

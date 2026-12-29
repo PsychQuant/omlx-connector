@@ -10,6 +10,17 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 - The server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
   address in `OMLX_BASE_URL`, and to another machine only over `https`. Claude Desktop has no
   field for it yet. (#21)
+- `local_summarize`, `local_rewrite`, `local_classify` and `local_complete` accept the path of
+  a text file (`input_path`) and of a new file for the result (`output_path`). The reply then
+  holds nothing of the content, so a cloud model that calls the tools does not see it. The new
+  file cannot be hidden or in `~/Library`, except in a cloud folder there. (#47)
+
+### Changed
+
+- The descriptions no longer say that text passed to the tools stays on this machine. The cloud
+  model that makes the call has already seen it. **If you used the tools for confidential text,
+  that text was sent to the model that you talk to.** Use the file paths for it from now on. (#47)
+- The four tools are no longer marked as read-only, because they can create a file. (#47)
 
 ### Fixed
 
@@ -17,6 +28,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   held back, and what to do. Before, it was "oMLX returned HTTP 401: API key required". (#21)
 - Requests to this machine never use a proxy, also not one from an automatic proxy
   configuration. (#21)
+- When oMLX takes longer than the time limit, the error says so. Before, it said that no server
+  responds. (#47)
 
 ## 0.3.1 (2026-12-26)
 

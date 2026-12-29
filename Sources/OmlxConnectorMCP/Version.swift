@@ -23,8 +23,9 @@ enum AppVersion {
         """
         \(name) \(current) — delegate work to local models on oMLX
 
-        Sends text tasks to an oMLX server running on this machine so that content
-        which must not leave the machine is never sent to a cloud model.
+        Sends text tasks to an oMLX server running on this machine. To keep a text from
+        the cloud model that calls the tools, give them the path of a file: text in a
+        tool call has already been sent to that model.
 
         USAGE
           \(name)                 Run as an MCP server over stdio (default)
