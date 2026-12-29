@@ -574,6 +574,8 @@ final class OmlxConnectorServer {
 
     /// Line breaks and characters that a person who approves the call does not see.
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        // The second one is an empty Braille pattern.
+        if scalar.properties.isDefaultIgnorableCodePoint || scalar == "\u{2800}" { return true }
         switch scalar.properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned: return true
         default: return false

@@ -480,7 +480,7 @@ actor OmlxClient: OmlxClienting {
                 throw OmlxError.timedOut(
                     baseURL: OmlxConfig.displayAddress(baseURL), seconds: timeout)
             case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
-                throw OmlxError.serverUnreachable(baseURL: baseURL.absoluteString)
+                throw OmlxError.serverUnreachable(baseURL: OmlxConfig.displayAddress(baseURL))
             default:
                 throw urlError
             }

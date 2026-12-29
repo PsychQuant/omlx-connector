@@ -9,7 +9,7 @@ final class TranslationTests: XCTestCase {
 
     /// "Translates" by putting `T:` in front, after what `behave` decides for the text.
     private actor FakeModel: OmlxClienting {
-        enum Behaviour: Sendable { case normal, slow, cutOff, fails(OmlxError), answers(String) }
+        enum Behaviour: Sendable { case normal, slow, refusesLate, cutOff, fails(OmlxError), answers(String) }
 
         private(set) var requests: [(prompt: String, system: String?, model: String?)] = []
         private(set) var mostAtOnce = 0
@@ -40,6 +40,9 @@ final class TranslationTests: XCTestCase {
             case .slow:
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 slowIsDone = true
+            case .refusesLate:
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                throw OmlxError.httpError(status: 400, message: "")
             case .cutOff: reason = "length"
             case .fails(let error): throw error
             case .answers(let other): text = other
@@ -289,6 +292,19 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(try fields(result.reply)["failed"] as? [String], ["1", "2"])
     }
 
+    // spectra-scenario: file-translation / The document contains HTML / a password in the address
+    func testAPasswordInTheAddressIsNotShown() async throws {
+        let client = OmlxClient(baseURL: URL(string: "http://user:secret@127.0.0.1:1/v1")!, timeout: 5, authToken: nil)
+        do {
+            _ = try await client.complete(
+                prompt: "x", system: nil, model: "m", maxTokens: 1, temperature: 0, thinking: false)
+            XCTFail("there is no server at this address")
+        } catch {
+            let text = describeForDisplay(error)
+            XCTAssertTrue(text.contains("http://127.0.0.1:1") && !text.contains("secret"), text)
+        }
+    }
+
     // spectra-scenario: file-translation / A translation takes long / progress
     func testProgressIsReportedAfterEveryPart() async throws {
         actor Log {
@@ -307,6 +323,16 @@ final class TranslationTests: XCTestCase {
     func testAnAnswerOfWhiteSpaceIsMarkedAsFailed() async throws {
         let result = try await translate("a\u{0C}b", with: FakeModel { $0 == "b" ? .answers(" \n") : .normal })
         XCTAssertEqual(try fields(result.reply)["failed"] as? [String], ["2"])
+    }
+
+    // spectra-scenario: file-translation / A part fails / a refusal after an outage
+    func testARefusalShowsThatTheServerIsBack() async throws {
+        let model = FakeModel { page in
+            if page == "2" { return .refusesLate }
+            return (3...8).contains(Int(page)!) ? .fails(.serverUnreachable(baseURL: "http://127.0.0.1:1")) : .normal
+        }
+        let result = try await translate((1...20).map(String.init).joined(separator: "\u{0C}"), with: model)
+        XCTAssertEqual(try fields(result.reply)["failed"] as? [String], (2...8).map(String.init))
     }
 
     // spectra-scenario: file-translation / A part fails / a short outage
@@ -373,7 +399,16 @@ final class TranslationTests: XCTestCase {
             ("Fig. 3. See 4.", "圖 3。見 4。", []),
             ("r = -0.45", "r = 0.45", ["-0.45"]), ("r = -0.45, 10^-5", "r = −0.45，10^–5", []), ("-0.45", "－0.45", []),
             ("Fig.3 and p.12, shown.5 (al.2019)", "圖3、第12頁、5（2019）", []),
-            ("The r was -0.45, p = .05", "相關為-0.45，p值為.05", []), ("相關為-0.45", "The r was 0.45", ["-0.45"]),
+            ("The r was -0.45, p = .05", "相關為-0.45，p值為.05", []), 
+            ("介白素-6 於 2019年-2020年", "interleukin-6 in 2019-2020", []),
+            ("interleukin-6, 2019 to 2020", "介白素-6，2019年-2020年", []),
+            ("5%-10%, 20°-30°", "5% 至 10%，20 到 30 度", []),
+            ("model 2: -0.45", "模型二-0.45", ["2"]),
+            ("model 2: -0.45", "模型二 0.45", ["2", "-0.45"]),
+            ("-3 and 3", "為-3 與 3", []),
+            ("為-3 與 -3", "-3", ["-3"]),
+            ("95% CI [-0.45, 0.12] (-0.3)", "95% CI [0.45, 0.12] (0.3)", ["-0.45", "-0.3"]),
+            ("ＣＯＶＩＤ-19, số-5, （2019）-7", "19, 5, 2019, 7", []),
             ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]
         for (original, translation, missing) in rows {
@@ -414,6 +449,9 @@ final class TranslationTests: XCTestCase {
             (["language": .string(String(repeating: "x", count: 61))], "must be the name of a language"),
             (["language": .string("English\nand more")], "must be the name of a language"),
             (["language": .string("English\u{E0041}\u{E0042}")], "must be the name of a language"),
+            (["language": .string("English\u{E0100}")], "must be the name of a language"),
+            (["language": .string("\u{3164}")], "must be the name of a language"),
+            (["language": .string("English\u{2800}")], "must be the name of a language"),
             (["output_path": .string(path("out.md"))], "must end with .html"),
             (["output_path": .null], "output_path is required"),
             (["output_path": .string(path("in.txt"))], "already exists"),

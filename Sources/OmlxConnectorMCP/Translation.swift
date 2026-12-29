@@ -137,7 +137,7 @@ enum Translation {
         await withTaskGroup(of: (Int, Outcome, Bool).self) { group in
             func fill() {
                 // Four in a row that are not about their text: the server has gone. It is back
-                // when a request that is still running succeeds.
+                // when it translates or refuses the text of a request that is still running.
                 while running < parallelRequests, unanswered < parallelRequests, !Task.isCancelled,
                     let index = queue.next()
                 {
@@ -167,7 +167,7 @@ enum Translation {
         // A cancelled request looks like a part that failed.
         try Task.checkCancellation()
         while let index = queue.next() {
-            outcomes[index] = .failed("Not sent, because oMLX did not answer the requests before this one.")
+            outcomes[index] = .failed("Not sent, because four requests in a row had failed.")
         }
         return (outcomes, used)
     }
@@ -202,27 +202,47 @@ enum Translation {
 
     // MARK: Numbers
 
+    private enum Sign { case none, minus, unclear }
+
+    private struct Number: Hashable {
+        let digits: String
+        let sign: Sign
+        var text: String { sign == .none ? digits : "-" + digits }
+    }
+
     /// The numbers of the original that the translation does not have, each once. "Kept as
     /// they are" can be asked of a model and not guaranteed, so the reader is told where to look.
     static func missingNumbers(from original: String, in translation: String) -> [String] {
         var available = Dictionary(numbers(in: translation).map { ($0, 1) }, uniquingKeysWith: +)
-        var missing: [String] = []
-        for number in numbers(in: original) {
-            if let count = available[number], count > 0 {
+        func take(_ digits: String, _ signs: [Sign]) -> Bool {
+            for sign in signs {
+                let number = Number(digits: digits, sign: sign)
+                guard let count = available[number], count > 0 else { continue }
                 available[number] = count - 1
-            } else if !missing.contains(number) {
-                missing.append(number)
+                return true
             }
+            return false
         }
-        return missing
+        let wanted = numbers(in: original)
+        var missing: Set<Number> = []
+        // The clear ones first: an unclear one takes what is left.
+        for number in wanted where number.sign != .unclear {
+            if !take(number.digits, [number.sign, .unclear]) { missing.insert(number) }
+        }
+        for number in wanted where number.sign == .unclear {
+            if !take(number.digits, [.unclear, .minus, .none]) { missing.insert(number) }
+        }
+        var named: [String] = []
+        for number in wanted where missing.contains(number) && !named.contains(number.text) {
+            named.append(number.text)
+        }
+        return named
     }
 
-    /// Digits with points and commas between them, and a minus sign in front: `0.05`,
-    /// `1,234`, `.05`, `-0.45`. The point in `Fig.3` and the hyphens in `10-12` and
-    /// `COVID-19` belong to the text: a letter, a digit or a bracket stands before them.
-    static func numbers(in text: String) -> [String] {
+    /// Digits with points and commas between them, and a sign: `0.05`, `1,234`, `.05`, `-0.45`.
+    private static func numbers(in text: String) -> [Number] {
         let characters = Array(text)
-        var found: [String] = []
+        var found: [Number] = []
         var index = 0
         while index < characters.count {
             guard isDigit(characters[index]) else {
@@ -239,27 +259,36 @@ enum Translation {
                     break
                 }
             }
-            var number = String(characters[index..<end])
+            var digits = String(characters[index..<end])
             var start = index
-            func startsWord(at position: Int) -> Bool {
-                guard position > 0 else { return true }
-                let before = characters[position - 1]
-                // Chinese and Japanese put no space before a number: `相關為-0.45`.
-                let isWordLetter = before.isLetter && before.unicodeScalars.first!.value < 0x530
-                return !(isWordLetter || before.isNumber || ")]}.".contains(before))
-            }
-            if start > 0, characters[start - 1] == ".", startsWord(at: start - 1) {
+            if start > 0, characters[start - 1] == ".", sign(after: start - 1, in: characters) != .none {
                 start -= 1
-                number = "." + number
+                digits = "." + digits
             }
             // `pdftotext` writes a minus as a hyphen, a real minus or an en dash.
-            if start > 0, "-−–－‐".contains(characters[start - 1]), startsWord(at: start - 1) {
-                number = "-" + number
-            }
-            found.append(number)
+            let hasSign = start > 0 && "-−–－‐".contains(characters[start - 1])
+            found.append(Number(digits: digits, sign: hasSign ? sign(after: start - 1, in: characters) : .none))
             index = end
         }
         return found
+    }
+
+    /// What a hyphen at `position` is, going by the character before it. The hyphens in
+    /// `10-12`, `COVID-19` and `(2019)-5` belong to the text, and so does the point in `Fig.3`.
+    /// Chinese and Japanese put no space before a number, so the one in `相關為-0.45` is a
+    /// minus and the one in `介白素-6` is not: nobody can tell them apart by their form. The
+    /// same is true after `%` and `°`, as in `5%-10%`.
+    private static func sign(after position: Int, in characters: [Character]) -> Sign {
+        guard position > 0, let scalar = characters[position - 1].unicodeScalars.first else { return .minus }
+        let before = characters[position - 1]
+        if isDigit(before) || ("０"..."９").contains(before) || ")]}）.".contains(before) { return .none }
+        switch scalar.value {
+        case 0x2E80...0x2FFF, 0x3005...0x3007, 0x3040...0xD7FF, 0xF900...0xFAFF, 0xFF66...0xFFDC, 0x20000...0x3FFFF:
+            return .unclear
+        default:
+            if "%％‰°℃℉".contains(before) { return .unclear }
+            return before.isLetter ? .none : .minus
+        }
     }
 
     private static func isDigit(_ character: Character) -> Bool { ("0"..."9").contains(character) }
