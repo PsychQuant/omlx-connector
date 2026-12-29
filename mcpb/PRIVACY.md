@@ -38,6 +38,11 @@ use it for a machine you control on a network you trust. The setting covers that
 only: if it answers with a redirect, the redirect is followed to the same host or back to
 this machine, and refused to any other host.
 
+**The API key.** If oMLX requires a key and `OMLX_TOKEN` is set, the key is sent with each
+request to the configured address, and nowhere else: a redirect to another address does not
+get it, and another machine gets it only over `https`. It is not written to a file and does
+not appear in error messages.
+
 ## What is collected
 
 Nothing. This server has no telemetry, no analytics, no crash reporting, and no

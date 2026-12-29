@@ -38,6 +38,9 @@ enum AppVersion {
           OMLX_ALLOW_REMOTE Set to 1 to permit a non-loopback host. Only do this for a
                             machine you control; the privacy guarantee is that content
                             stays on hardware you own.
+          OMLX_TOKEN        API key of the oMLX server, if it requires one. Sent only to
+                            the address in OMLX_BASE_URL, and to another machine only
+                            over https.
           OMLX_MODEL        Default model id. If unset, the server picks the first
                             model reported by /v1/models at call time.
           OMLX_TIMEOUT      Per-request timeout in seconds (default: \(Int(OmlxConfig.defaultTimeout))).

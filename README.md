@@ -256,9 +256,46 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
+| `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |
+
+### oMLX with an API key
+
+Once an API key is set in oMLX, it refuses requests without one, and every tool fails until
+the MCP server has the key too. Put it in `OMLX_TOKEN`, in the environment that starts the
+server:
+
+- **Claude Code**: export the variable in the shell that you start `claude` from. Or put it
+  under `env` in `~/.claude/settings.json`: that works however Claude Code is started, but the
+  key is then in a plain text file, so do not do this if you share or publish that file.
+- **Codex**: add `env = { OMLX_TOKEN = "..." }` to the server in `~/.codex/config.toml`. The
+  same caution applies.
+- **Claude Desktop**: the bundle has no field for the key yet
+  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). Use the setting below.
+
+To keep the key out of files, store it in the macOS keychain once, and read it from there in
+your shell profile. The first command asks for the key:
+
+```bash
+security add-generic-password -s omlx-api-key -a "$USER" -w
+export OMLX_TOKEN="$(security find-generic-password -s omlx-api-key -a "$USER" -w)"
+```
+
+Everything that Claude Code starts from that shell can read the variable. `bin/claude-local`
+reads it too and passes the key on the command line, where other programs can see it
+([#8](https://github.com/PsychQuant/omlx-connector/issues/8)).
+
+The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
+a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
+not get it, and another machine gets it only over `https`. When oMLX refuses a request, the
+error says whether the key is missing, wrong or was held back.
+
+Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
+oMLX app (`auth.skip_api_key_verification` in its settings file). It has an effect only while
+oMLX listens on this machine alone. Change it yourself and do not ask an agent to: the settings
+file also holds the key.
 
 `127.0.0.1` is the default rather than `localhost` because the latter can resolve to
 `::1` first, which a server bound only to IPv4 will refuse.

@@ -3,6 +3,21 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Added
+
+- The server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
+  address in `OMLX_BASE_URL`, and to another machine only over `https`. Claude Desktop has no
+  field for it yet. (#21)
+
+### Fixed
+
+- When oMLX requires an API key, the error now says whether the key is missing, wrong or was
+  held back, and what to do. Before, it was "oMLX returned HTTP 401: API key required". (#21)
+- Requests to this machine never use a proxy, also not one from an automatic proxy
+  configuration. (#21)
+
 ## 0.3.1 (2026-12-26)
 
 If you use macOS 14 or 15, update from 0.3.0 to this version.

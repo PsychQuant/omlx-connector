@@ -12,19 +12,22 @@ if arguments.contains("--help") || arguments.contains("-h") {
     exit(0)
 }
 
-/// Resolve configuration before anything else. A refused non-loopback host or a
-/// malformed URL is a startup error, not a per-call surprise — the operator should
+/// Resolve configuration before anything else. A refused non-loopback host, a malformed
+/// URL or an unusable API key is a startup error, not a per-call surprise — the operator should
 /// learn about it when they configure the server, not when a tool call fails.
 let baseURL: URL
+let authToken: String?
 do {
     baseURL = try OmlxConfig.resolveBaseURL()
+    authToken = try OmlxConfig.resolveAuthToken()
 } catch {
     FileHandle.standardError.write(
         Data("\(AppVersion.name): \(describeForDisplay(error))\n".utf8))
     exit(2)
 }
 
-let client = OmlxClient(baseURL: baseURL, timeout: OmlxConfig.resolveTimeout())
+let client = OmlxClient(
+    baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(), authToken: authToken)
 
 if arguments.contains("--ping") {
     do {
