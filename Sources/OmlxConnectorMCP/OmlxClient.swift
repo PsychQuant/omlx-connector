@@ -187,6 +187,7 @@ enum OmlxError: LocalizedError {
     case apiKeyRefused(baseURL: String)
     case apiKeyHeldBack(reason: String)
     case httpError(status: Int, message: String)
+    case requestFailed(_ what: String)
     case emptyResponse
     case noModelsAvailable
 
@@ -231,6 +232,8 @@ enum OmlxError: LocalizedError {
             return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"
         case .httpError(let status, let message):
             return "oMLX returned HTTP \(status): \(message)"
+        case .requestFailed(let what):
+            return "The request to oMLX failed (\(what))."
         case .emptyResponse:
             return "oMLX returned no content. The model may have produced only reasoning output; try raising max_tokens."
         case .noModelsAvailable:

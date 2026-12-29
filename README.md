@@ -1,8 +1,8 @@
 # omlx-connector
 
 An MCP server that lets Claude Code, Codex, and other MCP clients delegate text work
-to a model running on **your own machine** via [oMLX](https://github.com/jundot/omlx),
-so that content which must not leave the machine never reaches a cloud API.
+to a model running on **your own machine** via [oMLX](https://github.com/jundot/omlx).
+Give it a file, and the content never passes through the cloud model that you talk to.
 
 ## Two ways to use a local model, and which one this is
 
@@ -24,16 +24,17 @@ at the local model's ability, which is the real cost: see
 
 **Usage 2 — Claude answers, and hands over what must stay local.** This is what the
 MCP server does. You keep frontier-model reasoning for the work that benefits from
-it, and route only the material that cannot leave the machine to oMLX.
+it, and hand the files that it must not read to oMLX. Hand over the path, not the text:
+see [What stays on your machine](#what-stays-on-your-machine).
 
 ```
 Usage 1                          Usage 2
                                  Claude Code  (cloud model)
-Claude Code  ──▶  oMLX                 │  MCP tool call
+Claude Code  ──▶  oMLX                 │  MCP tool call: two file paths
    (the CLI)      (answers you)        ▼
                                   omlx-connector ──▶ oMLX
                                        │
-                                       └─ only this part stays local
+                                       └─ reads the file, writes the result
 ```
 
 The motivating case for usage 2: material you are contractually or ethically barred
@@ -63,6 +64,35 @@ CLI argument, which outranks user settings and applies to that launch only — a
 sets `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`. Your own config is never modified. **If
 those two issues are fixed upstream, this file should be deleted**; it exists to
 make the official path work, not to replace it.
+
+## What stays on your machine
+
+Claude, Codex and the others are cloud models. What they read, what they write into a tool
+call and what a tool replies has been sent to their provider. So it matters how a text gets
+to the tools:
+
+| | Call | Who sees the text |
+|---|---|---|
+| **File** | `input_path` and `output_path` | the local model |
+| **Text** | `text`, or `prompt` | the cloud model, then the local model |
+
+With a file, the server reads the text, sends it to oMLX and writes the result to a new file
+that only you can read. The reply holds the two paths, sizes, the time, and whether the
+result was cut off. It holds no text, no category and no quote from an error. **You open the
+result, not the agent.**
+
+What this does not do:
+
+- It does not stop the agent from reading the files in another way. The skill in the plugin
+  tells it not to; a hook that refuses it is planned
+  ([#49](https://github.com/PsychQuant/omlx-connector/issues/49)).
+- It does not take back a text that is already in the conversation.
+- It is not a way to give the agent less access. The tools read any file that you can read,
+  also one that Claude Code is set to refuse. An agent could have a copy written and read
+  that. Allow these tools with this in mind.
+
+The input has to be plain UTF-8 text of at most 10 MB. The whole text goes to the model in one
+request, so a long one can fail or be cut off.
 
 ## The loopback guarantee
 
@@ -197,6 +227,9 @@ smaller ones outright, which rules out some otherwise capable models (`Qwen3-32B
 | `local_complete` | Arbitrary prompt; the escape hatch |
 | `local_models` | List available models, context windows, and what is loaded |
 
+The first four take the text itself, or `input_path` and `output_path`: see
+[What stays on your machine](#what-stays-on-your-machine).
+
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
 test for deciding *when* work belongs on a local model rather than leaving it to
 guess from tool names. The short version: ask whose words the text is. Someone else's
@@ -218,7 +251,7 @@ Qwen3.8-27B, already loaded:
 So `local_summarize` / `local_rewrite` / `local_classify` disable it, and
 `local_complete` takes `thinking: true` when a task genuinely needs working-out.
 When reasoning is on, the model's thinking is returned separately in a `reasoning`
-field rather than mixed into the answer.
+field rather than mixed into the answer. A call with file paths does not return it.
 
 One consequence worth knowing: with reasoning on, `max_tokens` must be well above
 the expected answer length, or the budget is consumed by thinking and the answer is

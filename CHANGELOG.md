@@ -10,6 +10,16 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 - The server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
   address in `OMLX_BASE_URL`, and to another machine only over `https`. Claude Desktop has no
   field for it yet. (#21)
+- `local_summarize`, `local_rewrite`, `local_classify` and `local_complete` accept the path of
+  a text file (`input_path`) and of a new file for the result (`output_path`). The reply then
+  holds nothing of the content, so a cloud model that calls the tools does not see it. (#47)
+
+### Changed
+
+- The descriptions no longer say that text passed to the tools stays on this machine. The cloud
+  model that makes the call has already seen it. **If you used the tools for confidential text,
+  that text was sent to the model that you talk to.** Use the file paths for it from now on. (#47)
+- The four tools are no longer marked as read-only, because they can create a file. (#47)
 
 ### Fixed
 

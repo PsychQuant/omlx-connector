@@ -6,10 +6,39 @@ description: Use when about to process content that may not be safe to send to a
 # Delegating work to a local model
 
 You have `local_summarize`, `local_rewrite`, `local_classify`, `local_complete`, and
-`local_models` available. They run on a model on this machine via oMLX. Nothing sent
-to them reaches any cloud API.
+`local_models` available. They run on a model on this machine via oMLX.
 
-They are slower than answering directly and the models are usually weaker. So the
+**You are a cloud model. Text that you have read has already left this machine.** So has
+text that you write into a tool call, and text in a reply. The tools take their input in
+two ways, and only one of them keeps the content from you:
+
+| | What you pass | Who sees the content |
+|---|---|---|
+| **By path** | `input_path` and `output_path` | the local model only, as long as nothing else reads the files |
+| **As text** | `text`, or `prompt` | you, then the local model |
+
+## Confidential files: pass the path, and do not look
+
+When the content must not reach a cloud model:
+
+1. Do not open the file. No `Read`, no `cat`, `head` or `grep`, no conversion that prints
+   the text. If you need to know something about it, ask the user.
+2. Call the tool with `input_path` and a new `output_path` next to it. The file has to be
+   plain UTF-8 text. For a PDF or a Word file, use a tool that writes the text to a file and
+   does not show it to you.
+3. Do not open the output either. The reply gives you sizes and says whether the result was
+   cut off, and nothing about the content.
+4. Tell the user where the result is, and let them read it and judge it.
+
+If the user pasted the text into the conversation, or you have read the file already, this
+does not undo it. Say so plainly, and do not suggest that the local tools keep it private.
+
+A file call can read any file that the user can read, also one that Claude Code is set to
+refuse you. Do not use it to get at such a file.
+
+## When to delegate
+
+The local models are slower than answering directly and usually weaker. So the
 question is not "can I use these" but "must I".
 
 ## The test: whose words are these?
@@ -25,9 +54,10 @@ make on their behalf.
 **Your own words → no constraint.** Your notes, your code, your drafts, your published
 work. Handle them however is fastest.
 
-**Your derivative of someone else's words → normally no constraint.** Once you have
-read a transcript and written your own summary in your own words, that summary is
-yours. The raw transcript stays local; what you wrote about it does not have to.
+**The user's own summary of someone else's words → normally no constraint.** Once the
+user has read a transcript and written a summary in their own words, that summary is
+theirs. This is about the user. When you read the transcript, it has already left this
+machine.
 
 This test extends to cases no list would have covered, which is why it is a better
 tool than a list of categories. When it genuinely does not resolve — jointly authored
@@ -68,9 +98,9 @@ on a 0.6B model:
 - It classified "the effect size was too small and it disappeared after two weeks" as
   *positive*.
 
-Neither happened on a 27B model. **Read what comes back.** If the work matters and the
-only available model is small, it may be better to do the work yourself by hand than
-to accept an answer you have not checked.
+Neither happened on a 27B model. **Somebody has to read what comes back**: you, when the
+text is not confidential, and the user, when it went by path. If the work matters and the
+only available model is small, say so before you start.
 
 ## Using them well
 

@@ -1,13 +1,25 @@
 # Privacy
 
-This server exists so that text you process does not leave your machine. That claim is
-worth stating precisely.
+This server sends text to a model on your own machine and to nothing else. Whether the text
+has reached a cloud model by another way depends on how you hand it over.
+
+## Text in the conversation, and text in a file
+
+The program that calls this server, such as Claude Desktop or Claude Code, runs on a cloud
+model. Everything in the conversation has been sent to it, and so has the text that it passes
+in a tool call and the text in the reply.
+
+To keep a text from the cloud model, do not paste it. Name a file: the tools accept
+`input_path` and `output_path`. This server then reads the file, sends the text to oMLX,
+writes the result to the new file, and answers with the two paths, sizes and times. The
+reply and the error messages hold nothing of the text. This protects the text as long as
+nothing else shows the two files to the cloud model.
 
 ## Where your content goes
 
 Text passed to any tool is sent over HTTP to an oMLX server, which by default is
-`http://127.0.0.1:8000` — a loopback address on the same machine. It never leaves the
-host, unless something on the host forwards that port elsewhere (see below).
+`http://127.0.0.1:8000` — a loopback address on the same machine. This request never leaves
+the host, unless something on the host forwards that port elsewhere (see below).
 
 The server **refuses to start** if `OMLX_BASE_URL` names a non-loopback host, unless
 `OMLX_ALLOW_REMOTE=1` is also set. That check is in the code, not in a configuration
@@ -59,7 +71,9 @@ ships the binary inside it and makes no such request.
 
 ## What is stored
 
-Nothing by this server. It holds no state between calls and writes no files.
+This server holds no state between calls. It writes a file only when a call names an
+`output_path`. That file holds the result, only your user account can read it, and an
+existing file is never replaced.
 
 The oMLX server it talks to may cache model state on disk (its KV cache), governed by
 oMLX's own settings, not by this server. See

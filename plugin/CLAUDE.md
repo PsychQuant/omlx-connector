@@ -9,6 +9,13 @@ For **when** to delegate, see the `local-delegation` skill — it carries the te
 assumes: the architecture, and the limits that decide whether delegation is even
 possible.
 
+## What stays on this machine, and what does not
+
+Claude is a cloud model. Text in a tool call, and text in a reply, has reached it. Content
+stays on this machine only when the tools get `input_path` and `output_path` and nobody
+shows Claude the two files. In that case do not read either file, and let the user open the
+result.
+
 ## Two arrangements, and this plugin is one of them
 
 Users combining a local model with Claude Code have two options, and they are
@@ -57,8 +64,8 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 output still reads fluently. Two observed on a 0.6B model: Traditional and
 Simplified Chinese mixed within one sentence when Traditional was requested; and
 "the effect size was too small and it disappeared after two weeks" classified as
-*positive*. Neither occurred on a 27B model. Read what comes back — do not pass it
-through unchecked.
+*positive*. Neither occurred on a 27B model. Read what comes back, or, when the text went
+by path, ask the user to: do not pass it on as checked.
 
 ## Reasoning is off by default
 
@@ -66,7 +73,8 @@ The task-specific tools disable it; measured on Qwen3.8-27B it costs roughly 3.5
 the latency (6.0s vs 1.7s) for work that rarely needs it. `local_complete` accepts
 `thinking: true`. When it is on, allow generous `max_tokens` — the budget goes to
 thinking first, and a tight cap truncates the answer before it begins. Reasoning is
-returned in a separate `reasoning` field, never mixed into the answer.
+returned in a separate `reasoning` field, never mixed into the answer. A call with file
+paths does not return it.
 
 ## When the server is not running
 
