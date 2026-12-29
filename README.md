@@ -77,12 +77,14 @@ to the tools:
 | **Text** | `text`, or `prompt` | the cloud model, then the local model |
 
 With a file, the server reads the text, sends it to oMLX and writes the result to a new file
-that only you can read. The reply holds the two paths, the size of the input, the time, and
-whether the result was cut off. It holds no text, no category and no quote from an error.
+that only you can read. The reply holds the two paths, the size of the input, the model, the
+time, whether the result was cut off, and for `local_classify` whether the answer was one of
+your categories. It holds no text, no category and no quote from an error.
 **You open the result, not the agent.**
 
 The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folders there are
-fine), because programs take settings from such files. `local_classify` writes JSON with the
+fine), because programs take settings from such files. On a disk without access rights, such as
+exFAT, others who use the disk can read the file. `local_classify` writes JSON with the
 category in it; the other tools write the plain result.
 
 What this does not do:

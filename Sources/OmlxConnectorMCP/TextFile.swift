@@ -83,57 +83,90 @@ enum TextFile {
 
     /// Whether a new file there is a document. Programs read their settings, and the system
     /// what to start, from hidden files and from `~/Library`, and a model wrote the text.
+    ///
+    /// `~/Library` is found by its identity, not by its path: macOS has a second path to
+    /// every home folder, `/System/Volumes/Data/Users/...`, that `realpath` keeps.
     private static func isForDocuments(folder: String, name: String) -> Bool {
-        func resolved(_ path: String) -> [Substring]? {
-            guard let real = realpath(path, nil) else { return nil }
-            defer { free(real) }
-            return String(cString: real).lowercased().split(separator: "/")
+        guard !name.hasPrefix("."), let real = realpath(folder, nil) else { return false }
+        defer { free(real) }
+        var place = String(cString: real)
+        guard !place.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else { return false }
+        let library = identity(NSHomeDirectory() + "/Library")
+        var child = ""
+        while place != "/" {
+            if let library, identity(place) == library {
+                return ["cloudstorage", "mobile documents"].contains(child.lowercased())
+            }
+            child = (place as NSString).lastPathComponent
+            place = (place as NSString).deletingLastPathComponent
         }
-        guard let place = resolved(folder), !name.hasPrefix("."),
-            !place.contains(where: { $0.hasPrefix(".") })
-        else { return false }
-        guard let home = resolved(NSHomeDirectory()), place.starts(with: home + ["library"]) else { return true }
-        let inLibrary = place.dropFirst(home.count + 1).first
-        return inLibrary == "cloudstorage" || inLibrary == "mobile documents"
+        return true
+    }
+
+    private static func identity(_ path: String) -> [UInt64]? {
+        var status = stat()
+        guard stat(path, &status) == 0 else { return nil }
+        return [UInt64(bitPattern: Int64(status.st_dev)), status.st_ino]
     }
 
     /// Creates the file, readable for the user only, and never replaces one.
     static func write(_ text: String, to path: String) throws {
         try checkOutput(path)  // Again: minutes have passed.
-        let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        let descriptor = try create(path)
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        do {
+            try handle.write(contentsOf: Data(text.utf8))
+            try handle.close()
+        } catch {
+            // This call created it, and half a result looks like a whole one. A folder can
+            // allow a new file and refuse to delete it: then the file is emptied.
+            ftruncate(descriptor, 0)
+            try? handle.close()
+            let rest = unlink(path) == 0 ? "was removed" : "is empty now"
+            throw ToolError.invalidParameter(
+                "output_path: could not be written completely, and \(rest): \(sanitizeErrorMessage(path))")
+        }
+    }
+
+    /// A descriptor of the new, empty file. Its access is complete from the first moment.
+    ///
+    /// A new file normally takes over the access list of its folder, and an entry there can let
+    /// others read it whatever the mode says. Removing the list afterwards would be too late
+    /// for somebody who has opened the file in between.
+    static func create(
+        _ path: String, openWithAccess: (String, Int32, filesec_t) -> Int32 = { openx_np($0, $1, $2) }
+    ) throws -> Int32 {
+        guard let access = filesec_init(), var list = acl_init(1) else { throw CocoaError(.fileWriteUnknown) }
+        defer {
+            acl_free(UnsafeMutableRawPointer(list))
+            filesec_free(access)
+        }
+        var flags: acl_flagset_t?
+        var mode = S_IRUSR | S_IWUSR
+        guard acl_get_flagset_np(UnsafeMutableRawPointer(list), &flags) == 0,
+            acl_add_flag_np(flags, ACL_FLAG_NO_INHERIT) == 0,
+            filesec_set_property(access, FILESEC_MODE, &mode) == 0,
+            filesec_set_property(access, FILESEC_ACL, &list) == 0
+        else { throw CocoaError(.fileWriteUnknown) }
+
+        let options = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+        var descriptor = openWithAccess(path, options, access)
+        if descriptor < 0, errno == EINVAL || errno == ENOTSUP {
+            // A disk without access lists, such as exFAT, refuses the list. It has none to take over.
+            descriptor = open(path, options, mode)
+            if descriptor >= 0, let list = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+                acl_free(UnsafeMutableRawPointer(list))
+                close(descriptor)
+                unlink(path)
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
         guard descriptor >= 0 else {
             if errno == EEXIST { throw exists(path) }
             throw ToolError.invalidParameter(
                 "output_path: \(String(cString: strerror(errno))): \(sanitizeErrorMessage(path))")
         }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        do {
-            try removeAccessList(descriptor)
-            try handle.write(contentsOf: Data(text.utf8))
-            try handle.close()
-        } catch {
-            try? handle.close()
-            unlink(path)  // This call created it, and half a result looks like a whole one.
-            throw ToolError.invalidParameter(
-                "output_path: could not be written completely, and was removed: \(sanitizeErrorMessage(path))")
-        }
-    }
-
-    /// A new file takes over the access list of its folder, and an entry there can let others
-    /// read it whatever the mode says.
-    private static func removeAccessList(_ descriptor: Int32) throws {
-        func isEmpty() -> Bool {
-            guard let list = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else { return true }
-            defer { acl_free(UnsafeMutableRawPointer(list)) }
-            var entry: acl_entry_t?
-            return acl_get_entry(list, ACL_FIRST_ENTRY.rawValue, &entry) != 0
-        }
-        guard !isEmpty() else { return }
-        let none = acl_init(1)
-        defer { acl_free(UnsafeMutableRawPointer(none)) }
-        guard acl_set_fd_np(descriptor, none, ACL_TYPE_EXTENDED) == 0, isEmpty() else {
-            throw CocoaError(.fileWriteNoPermission)
-        }
+        return descriptor
     }
 
     private static func exists(_ path: String) -> ToolError {

@@ -237,8 +237,7 @@ final class FileDelegationTests: XCTestCase {
         let rows = [
             (path("locked/out.txt"), "no permission to write"),
             (path(".profile"), "hidden files"), (path(".hidden/out.txt"), "hidden files"),
-            (path("shown/out.txt"), "hidden files"), ("~/Library/omlx-test.txt", "~/Library"),
-            ("~/library/Preferences/omlx-test.txt", "~/Library"),
+            (path("shown/out.txt"), "hidden files"),
             (existing, "already exists"), (path("link"), "already exists"),
             (path("no/such/out.txt"), "the folder does not exist"),
             (path("new") + "/", "has to name a file"),
@@ -255,6 +254,16 @@ final class FileDelegationTests: XCTestCase {
         }
         XCTAssertEqual(try String(contentsOfFile: existing, encoding: .utf8), "keep")
         XCTAssertFalse(FileManager.default.fileExists(atPath: path("nowhere")))
+
+        // Only the check, so that a mistake does not leave a file in the real folder.
+        let home = NSHomeDirectory()
+        for place in ["\(home)/Library", "\(home)/library/Preferences", "/System/Volumes/Data\(home)/Library"] {
+            XCTAssertThrowsError(try TextFile.checkOutput(place + "/omlx-test.txt"), place) {
+                XCTAssertTrue(describeForDisplay($0).contains("~/Library are refused"), describeForDisplay($0))
+            }
+        }
+        let cloud = "\(home)/Library/CloudStorage"
+        if access(cloud, W_OK) == 0 { XCTAssertNoThrow(try TextFile.checkOutput(cloud + "/omlx-test.txt")) }
     }
 
     // spectra-scenario: file-delegation / The output path cannot be used / a file that appears while the model works
@@ -302,9 +311,32 @@ final class FileDelegationTests: XCTestCase {
             "local_summarize", ["input_path": .string(input), "output_path": .string(output)],
             client: RecordingClient())
         XCTAssertFalse(reply.failed, reply.text)
-        let listing = try run("/bin/ls", ["-le", output])
-        XCTAssertTrue(listing.hasPrefix("-rw-------"), listing)
-        XCTAssertFalse(listing.contains("allow"), listing)
+        let empty = path("empty.txt")
+        close(try TextFile.create(empty))  // Before anything is written, too.
+        for file in [output, empty] {
+            let listing = try run("/bin/ls", ["-le", file])
+            XCTAssertTrue(listing.hasPrefix("-rw-------"), listing)
+            XCTAssertFalse(listing.contains("allow"), listing)
+        }
+    }
+
+    // spectra-scenario: file-delegation / The output file is created / a disk without access lists
+    func testADiskThatRefusesAccessListsWorks() throws {
+        // What openx_np does on exFAT and FAT. Mounting such a disk here takes half a minute.
+        func refuse(_: String, _: Int32, _: filesec_t) -> Int32 {
+            errno = EINVAL
+            return -1
+        }
+        let output = path("out.txt")
+        close(try TextFile.create(output, openWithAccess: refuse))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output))
+
+        // If the file took over a list after all, it is not used.
+        let process = try Process.run(
+            URL(fileURLWithPath: "/bin/chmod"), arguments: ["+a", "everyone allow read,file_inherit", folder.path])
+        process.waitUntilExit()
+        XCTAssertThrowsError(try TextFile.create(path("shared.txt"), openWithAccess: refuse))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("shared.txt")))
     }
 
     // spectra-scenario: file-delegation / The result goes to the output file / what the files hold
@@ -313,8 +345,8 @@ final class FileDelegationTests: XCTestCase {
         for tool in ["local_rewrite", "local_classify"] {
             _ = await call(
                 tool,
-                (Self.fileTools[tool] ?? [:]).merging(
-                    ["input_path": .string(input), "output_path": .string(path(tool))]) { $1 },
+                (Self.fileTools[tool] ?? [:]).merging(  // An empty text counts as not given.
+                    ["text": .string(""), "input_path": .string(input), "output_path": .string(path(tool))]) { $1 },
                 client: RecordingClient())
         }
         XCTAssertEqual(try String(contentsOfFile: path("local_rewrite"), encoding: .utf8), "SECRET-RESULT alpha\n")
@@ -328,18 +360,44 @@ final class FileDelegationTests: XCTestCase {
 
     // spectra-scenario: file-delegation / The output path cannot be used / a disk that is full
     func testHalfAFileIsRemoved() throws {
+        let output = path("half.txt")
+        XCTAssertThrowsError(try withFileSizeLimit { try TextFile.write(String(repeating: "x", count: 100_000), to: output) }) {
+            XCTAssertTrue(describeForDisplay($0).contains("was removed"), describeForDisplay($0))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output))
+    }
+
+    /// Lets every write beyond 4,096 bytes fail, as on a full disk.
+    private func withFileSizeLimit(_ body: () throws -> Void) throws {
         var old = rlimit()
         XCTAssertEqual(getrlimit(RLIMIT_FSIZE, &old), 0)
         let handler = signal(SIGXFSZ, SIG_IGN)
         var small = rlimit(rlim_cur: 4096, rlim_max: old.rlim_max)
         XCTAssertEqual(setrlimit(RLIMIT_FSIZE, &small), 0)
-        let result = Result { try TextFile.write(String(repeating: "x", count: 100_000), to: path("half.txt")) }
-        setrlimit(RLIMIT_FSIZE, &old)
-        signal(SIGXFSZ, handler)
-        XCTAssertThrowsError(try result.get()) {
-            XCTAssertTrue(describeForDisplay($0).contains("was removed"), describeForDisplay($0))
+        defer {
+            setrlimit(RLIMIT_FSIZE, &old)
+            signal(SIGXFSZ, handler)
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: path("half.txt")))
+        try body()
+    }
+
+    // spectra-scenario: file-delegation / The output path cannot be used / a folder that refuses to delete
+    func testHalfAFileThatCannotBeRemovedIsEmptied() throws {
+        let locked = path("keep")
+        try FileManager.default.createDirectory(atPath: locked, withIntermediateDirectories: false)
+        func rule(_ change: String) throws {
+            let process = try Process.run(
+                URL(fileURLWithPath: "/bin/chmod"), arguments: [change, "everyone deny delete_child", locked])
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+        }
+        try rule("+a")
+        defer { try? rule("-a") }
+        let output = locked + "/half.txt"
+        XCTAssertThrowsError(try withFileSizeLimit { try TextFile.write(String(repeating: "x", count: 100_000), to: output) }) {
+            XCTAssertTrue(describeForDisplay($0).contains("is empty now"), describeForDisplay($0))
+        }
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: output)).count, 0)
     }
 
     // spectra-scenario: file-delegation / A request takes too long / the time limit
@@ -350,14 +408,15 @@ final class FileDelegationTests: XCTestCase {
         }
         defer { slow.stop() }
         let client = OmlxClient(
-            baseURL: URL(string: "http://127.0.0.1:\(slow.port)")!, timeout: 1, configuredModel: "m")
+            baseURL: URL(string: "http://127.0.0.1:\(slow.port)")!, timeout: 0.5, configuredModel: "m")
         for arguments: [String: Value] in [
             ["text": .string("x")],
             ["input_path": .string(try input()), "output_path": .string(path("late.txt"))],
         ] {
             let reply = await call("local_summarize", arguments, client: client)
-            XCTAssertTrue(reply.failed && reply.text.contains("did not answer within 1 seconds"), reply.text)
+            XCTAssertTrue(reply.failed && reply.text.contains("did not answer within 0.5 seconds"), reply.text)
             XCTAssertTrue(reply.text.contains("OMLX_TIMEOUT"), reply.text)
+            XCTAssertTrue(reply.text.contains("http://127.0.0.1:\(slow.port)"), reply.text)
         }
     }
 

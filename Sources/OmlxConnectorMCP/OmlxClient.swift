@@ -182,7 +182,7 @@ enum OmlxError: LocalizedError {
     case invalidConfiguration(String)
     case nonLoopbackRefused(host: String)
     case serverUnreachable(baseURL: String)
-    case timedOut(seconds: Int)
+    case timedOut(baseURL: String, seconds: TimeInterval)
     case redirectRefused(location: String)
     case apiKeyRequired(baseURL: String, onThisMachine: Bool = true)
     case apiKeyRefused(baseURL: String)
@@ -207,11 +207,11 @@ enum OmlxError: LocalizedError {
                 No oMLX server responding at \(baseURL). Start it with `open -a oMLX` (or \
                 `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL.
                 """
-        case .timedOut(let seconds):
+        case .timedOut(let baseURL, let seconds):
             return """
-                oMLX did not answer within \(seconds) seconds. The text may be too long for the \
-                model, or this machine is busy. Set OMLX_TIMEOUT to a larger number of seconds, or \
-                use a shorter text.
+                oMLX at \(baseURL) did not answer within \(String(format: "%g", seconds)) seconds. \
+                It may be busy, or a text too long for it. Set OMLX_TIMEOUT to a larger number of \
+                seconds, or use a shorter text.
                 """
         case .redirectRefused(let location):
             return """
@@ -466,7 +466,8 @@ actor OmlxClient: OmlxClienting {
             // the user, who would otherwise see "Could not connect to the server."
             switch urlError.code {
             case .timedOut:
-                throw OmlxError.timedOut(seconds: Int(timeout))
+                throw OmlxError.timedOut(
+                    baseURL: OmlxConfig.displayAddress(baseURL), seconds: timeout)
             case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
                 throw OmlxError.serverUnreachable(baseURL: baseURL.absoluteString)
             default:
