@@ -110,6 +110,12 @@ Two ways it was bypassed, both fixed in PR #28, are worth knowing before touchin
   only where `OmlxConfig.permitsRedirect` allows; `RedirectEndToEndTests` exercises it
   against real sockets. Do not create a second `URLSession` without that delegate.
 
+The API key (`OMLX_TOKEN`) follows a stricter rule than the text: it goes only to the scheme,
+host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
+and to another machine only over `https`. `RedirectGate` sets or removes the header on every
+redirect. No message may contain the key. The spec is `docs/spectra/specs/server-credential/`,
+and `AuthTokenTests` covers it.
+
 Any change touching config resolution should keep those tests passing without
 weakening them.
 

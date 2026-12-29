@@ -266,6 +266,8 @@ final class FakeHTTPServer: @unchecked Sendable {
         let method: String
         let path: String
         let body: String
+        /// Header names in lower case.
+        var headers: [String: String] = [:]
     }
 
     struct Response: Sendable {
@@ -388,10 +390,17 @@ final class FakeHTTPServer: @unchecked Sendable {
         let requestLine = head.split(separator: "\r\n").first.map(String.init) ?? ""
         let fields = requestLine.split(separator: " ")
         let body = String(decoding: buffer[min(end + 4, buffer.count)...], as: UTF8.self)
+        var headers: [String: String] = [:]
+        for line in head.split(separator: "\r\n").dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            headers[parts[0].lowercased()] = parts[1].trimmingCharacters(in: .whitespaces)
+        }
         let request = Request(
             method: fields.first.map(String.init) ?? "",
             path: fields.count > 1 ? String(fields[1]) : "",
-            body: body)
+            body: body,
+            headers: headers)
         lock.lock()
         requests.append(request)
         lock.unlock()

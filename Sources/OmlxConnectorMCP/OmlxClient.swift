@@ -96,6 +96,43 @@ enum OmlxConfig {
         return host.lowercased() == configuredHost.lowercased()
     }
 
+    /// The API key for oMLX, from `OMLX_TOKEN` (#21), or `nil` when there is none.
+    ///
+    /// A value that is not visible ASCII cannot be sent in a header as it is. That stops
+    /// the server at startup instead of failing every call later. The message must not
+    /// show the value.
+    static func resolveAuthToken(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> String? {
+        guard
+            let value = environment["OMLX_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !value.isEmpty
+        else { return nil }
+        guard value.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else {
+            throw OmlxError.invalidConfiguration(
+                "OMLX_TOKEN contains a space, a line break or another character that cannot be "
+                    + "sent as an API key. Copy the key from oMLX again.")
+        }
+        return value
+    }
+
+    /// Whether the key may be sent to `url`: to this machine always, to another machine
+    /// (which needs `OMLX_ALLOW_REMOTE=1` anyway) only encrypted.
+    static func permitsToken(to url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" || isLoopback(url.host ?? "")
+    }
+
+    /// Whether both URLs name the same scheme, host and port. The key belongs to one
+    /// server: another port on this machine can be another program.
+    static func isSameAddress(_ one: URL, _ other: URL) -> Bool {
+        func address(_ url: URL) -> [String?] {
+            let scheme = url.scheme?.lowercased()
+            let port = url.port ?? (scheme == "https" ? 443 : 80)
+            return [scheme, url.host?.lowercased(), String(port)]
+        }
+        return address(one) == address(other)
+    }
+
     static func resolveTimeout(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> TimeInterval {
@@ -120,6 +157,9 @@ enum OmlxError: LocalizedError {
     case nonLoopbackRefused(host: String)
     case serverUnreachable(baseURL: String)
     case redirectRefused(location: String)
+    case apiKeyRequired(baseURL: String)
+    case apiKeyRefused(baseURL: String)
+    case apiKeyHeldBack(reason: String)
     case httpError(status: Int, message: String)
     case emptyResponse
     case noModelsAvailable
@@ -146,6 +186,20 @@ enum OmlxError: LocalizedError {
                 or another address on this machine. Check that OMLX_BASE_URL points at oMLX \
                 itself, not at a proxy or another service.
                 """
+        case .apiKeyRequired(let baseURL):
+            return """
+                The oMLX server at \(baseURL) requires an API key, and this server has none to \
+                send. Set OMLX_TOKEN to the API key of oMLX in the environment that starts this \
+                server, then restart it. Or let oMLX skip the check for programs on this \
+                machine: set auth.skip_api_key_verification to true in its settings.
+                """
+        case .apiKeyRefused(let baseURL):
+            return """
+                The oMLX server at \(baseURL) refused the API key in OMLX_TOKEN. Set OMLX_TOKEN \
+                to an API key of that server, then restart this server.
+                """
+        case .apiKeyHeldBack(let reason):
+            return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"
         case .httpError(let status, let message):
             return "oMLX returned HTTP \(status): \(message)"
         case .emptyResponse:
@@ -239,6 +293,7 @@ actor OmlxClient: OmlxClienting {
     private let session: URLSession
     private let decoder = JSONDecoder()
     private let configuredModel: String?
+    private let authToken: String?
 
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
     private var cachedFallbackModel: String?
@@ -246,10 +301,12 @@ actor OmlxClient: OmlxClienting {
     init(
         baseURL: URL,
         timeout: TimeInterval = OmlxConfig.defaultTimeout,
-        configuredModel: String? = OmlxConfig.defaultModel()
+        configuredModel: String? = OmlxConfig.defaultModel(),
+        authToken: String? = nil
     ) {
         self.baseURL = baseURL
         self.configuredModel = configuredModel
+        self.authToken = authToken
 
         let config = URLSessionConfiguration.ephemeral
         // Generous, because a cold start loads the weights from disk: a 15 GB
@@ -356,6 +413,9 @@ actor OmlxClient: OmlxClienting {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let authToken, OmlxConfig.permitsToken(to: baseURL) {
+            req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
+        }
         if let body {
             req.httpBody = body
         }
@@ -393,12 +453,37 @@ actor OmlxClient: OmlxClienting {
         switch http.statusCode {
         case 200...299:
             return data
+        case 401:
+            throw refusal(from: http.url ?? url)
         default:
             let detail = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
                 ?? String(data: data, encoding: .utf8)
                 ?? "no response body"
-            throw OmlxError.httpError(status: http.statusCode, message: sanitizeErrorMessage(detail))
+            // The key goes out before the text is cut to length: a key across the cut would
+            // otherwise leave its first half.
+            let withoutKey = authToken.map {
+                detail.replacingOccurrences(of: $0, with: "[OMLX_TOKEN]")
+            } ?? detail
+            throw OmlxError.httpError(status: http.statusCode, message: sanitizeErrorMessage(withoutKey))
         }
+    }
+
+    /// Why `address` answered with 401, as far as this side can know.
+    private func refusal(from address: URL) -> OmlxError {
+        guard authToken != nil else {
+            return .apiKeyRequired(baseURL: baseURL.absoluteString)
+        }
+        guard OmlxConfig.permitsToken(to: baseURL) else {
+            return .apiKeyHeldBack(
+                reason: "\(baseURL.absoluteString) is not this machine, and http would send the key "
+                    + "unencrypted. Use an https address, or an SSH forward to a port on this machine.")
+        }
+        guard OmlxConfig.isSameAddress(address, baseURL) else {
+            return .apiKeyHeldBack(
+                reason: "the request was redirected to another address. Set OMLX_BASE_URL to the "
+                    + "address of oMLX itself.")
+        }
+        return .apiKeyRefused(baseURL: baseURL.absoluteString)
     }
 }
 
@@ -406,6 +491,8 @@ actor OmlxClient: OmlxClienting {
 
 /// Follows a redirect only where `OmlxConfig.permitsRedirect` allows it, and otherwise
 /// hands the 3xx response back to `request()`, which reports it as `redirectRefused`.
+/// The key stays with the configured address: `URLSession` copies headers to the new
+/// request, and which ones it drops is up to the system, so both cases are set here.
 final class RedirectGate: NSObject, URLSessionTaskDelegate, Sendable {
     private let base: URL
 
@@ -421,7 +508,12 @@ final class RedirectGate: NSObject, URLSessionTaskDelegate, Sendable {
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         if let target = request.url, OmlxConfig.permitsRedirect(to: target, base: base) {
-            completionHandler(request)
+            var next = request
+            next.setValue(
+                OmlxConfig.isSameAddress(target, base)
+                    ? task.originalRequest?.value(forHTTPHeaderField: "Authorization") : nil,
+                forHTTPHeaderField: "Authorization")
+            completionHandler(next)
         } else {
             completionHandler(nil)
         }
