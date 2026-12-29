@@ -1,0 +1,154 @@
+# server-credential Specification
+
+## Purpose
+
+An oMLX server can require an API key. This capability describes how the MCP server gets the key, when it sends it, when it holds it back, and what it says when oMLX refuses a request.
+
+### Terms
+
+- **The key** is the value of the environment variable `OMLX_TOKEN` without the whitespace around it. When nothing is left, there is no key.
+- **The configured address** is the scheme, host and port of `OMLX_BASE_URL`, or `http://127.0.0.1:8000` when that is not set. A port that is not written is the usual one of the scheme.
+
+### Limits
+
+- The key is an environment variable. Every program that the MCP client starts with the same environment can read it.
+- The server does not check before the first request whether oMLX needs a key.
+
+## Requirements
+
+### Requirement: The key comes from OMLX_TOKEN
+
+The server SHALL read the key from `OMLX_TOKEN` when it starts. When the key contains a character outside the visible ASCII characters (`!` to `~`), the server SHALL stop at startup with exit status 2 and a message that names `OMLX_TOKEN`. The message SHALL NOT contain the value.
+
+#### Scenario: OMLX_TOKEN has a value
+
+- **WHEN** `OMLX_TOKEN` is set
+- **THEN** the server uses the value without the whitespace around it, and a blank value counts as not set
+
+##### Example: whitespace and blank values
+
+| OMLX_TOKEN | the key |
+|---|---|
+| not set | none |
+| empty | none |
+| two spaces and a line break | none |
+| `secret` | `secret` |
+| a space, `secret` and a line break | `secret` |
+
+#### Scenario: The value cannot be sent in a header
+
+- **WHEN** the value has a line break, a space or a letter such as `é` inside it
+- **THEN** the server does not start
+
+##### Example: the message does not show the value
+
+- **GIVEN** `OMLX_TOKEN` is `sec`, a line break and `ret`
+- **WHEN** the key is read
+- **THEN** the error message contains `OMLX_TOKEN`, and contains neither `sec` followed by a line break nor `ret`
+
+---
+### Requirement: The key goes only to the configured address
+
+When there is a key, the server SHALL send it as `Authorization: Bearer <key>` with every request to the configured address. There is one exception: when the configured address uses `http` and its host is not this machine, the server SHALL NOT send the key. When a redirect is followed to a different scheme, host or port than the configured address, the redirected request SHALL NOT carry the key.
+
+#### Scenario: oMLX runs on this machine
+
+- **WHEN** a key is set and the configured address is on this machine
+- **THEN** every request carries the key
+
+##### Example: both kinds of request carry the key
+
+- **GIVEN** a server on 127.0.0.1 that records the requests, and the key `secret-7f3a`
+- **WHEN** the models are listed and a completion is requested
+- **THEN** both requests have the header `Authorization: Bearer secret-7f3a`
+
+##### Example: no key, no header
+
+- **GIVEN** the same server and no key
+- **WHEN** a completion is requested
+- **THEN** the request has no `Authorization` header
+
+#### Scenario: oMLX runs on another machine
+
+- **WHEN** `OMLX_ALLOW_REMOTE=1` is set and the configured address is on another machine
+- **THEN** the key is sent over `https` and held back over `http`
+
+##### Example: where the key may go
+
+| configured address | the key is sent |
+|---|---|
+| `http://127.0.0.1:8000` | yes |
+| `http://localhost:8000` | yes |
+| `https://gpu.lan` | yes |
+| `http://gpu.lan:8000` | no |
+
+#### Scenario: The server answers with a redirect
+
+- **WHEN** a redirect is followed
+- **THEN** the redirected request carries the key only when its scheme, host and port are those of the configured address
+
+##### Example: another port on this machine
+
+- **GIVEN** a server on 127.0.0.1 that answers with a redirect to a second server on another port of 127.0.0.1, and a key
+- **WHEN** a completion is requested
+- **THEN** the second server receives the request without an `Authorization` header
+
+##### Example: the same address
+
+- **GIVEN** a server on 127.0.0.1 that answers the first request with a redirect to another path on itself, and a key
+- **WHEN** a completion is requested
+- **THEN** both requests have the header with the key
+
+---
+### Requirement: A refused request says what to do
+
+When oMLX answers with status 401, the server SHALL report one of three causes and what to do about it, and SHALL NOT repeat the text of the server:
+
+- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX, and that oMLX can skip the check for programs on this machine;
+- the key was sent: the message says that oMLX refused it and that `OMLX_TOKEN` has to match an API key of oMLX;
+- there is a key but it was held back: the message says why.
+
+#### Scenario: oMLX answers with 401
+
+- **WHEN** oMLX answers a request with status 401
+- **THEN** the error names `OMLX_TOKEN` and the cause
+
+##### Example: no key is set
+
+- **GIVEN** a server that answers with 401, and no key
+- **WHEN** the models are listed
+- **THEN** the error says that the server requires an API key and to set `OMLX_TOKEN`
+
+##### Example: the key is wrong
+
+- **GIVEN** a server that answers with 401, and the key `secret-7f3a`
+- **WHEN** the models are listed
+- **THEN** the error says that the server refused the key in `OMLX_TOKEN`
+
+##### Example: the key was held back
+
+- **GIVEN** a configured address with `http` on a host that is not this machine, a server there that answers with 401, and a key
+- **WHEN** the models are listed
+- **THEN** the error says that `OMLX_TOKEN` was not sent, because the address uses `http` and is not this machine
+
+##### Example: the redirect target wants a key
+
+- **GIVEN** a server that answers with a redirect to a second server on another port, which answers with 401, and a key
+- **WHEN** the models are listed
+- **THEN** the error says that `OMLX_TOKEN` was not sent, because the request was redirected to another address
+
+---
+### Requirement: Messages do not contain the key
+
+No error message of the server SHALL contain the key, also when the answer of oMLX repeats it.
+
+#### Scenario: oMLX repeats the key in an error
+
+- **WHEN** oMLX answers with an error whose text contains the key
+- **THEN** the message shows `[OMLX_TOKEN]` in its place
+
+##### Example: an error that repeats the header
+
+- **GIVEN** a server that answers with status 500 and the text `bad header: Bearer secret-7f3a`, and the key `secret-7f3a`
+- **WHEN** the models are listed
+- **THEN** the error contains `bad header: Bearer [OMLX_TOKEN]` and does not contain `secret-7f3a`
