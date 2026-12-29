@@ -15,6 +15,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 - When oMLX requires an API key, the error now says whether the key is missing, wrong or was
   held back, and what to do. Before, it was "oMLX returned HTTP 401: API key required". (#21)
+- Requests to this machine never use a proxy, also not one from an automatic proxy
+  configuration. (#21)
 
 ## 0.3.1 (2026-12-26)
 

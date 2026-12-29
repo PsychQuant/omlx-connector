@@ -283,15 +283,19 @@ security add-generic-password -s omlx-api-key -a "$USER" -w
 export OMLX_TOKEN="$(security find-generic-password -s omlx-api-key -a "$USER" -w)"
 ```
 
-Everything that Claude Code starts from that shell can read the variable.
+Everything that Claude Code starts from that shell can read the variable. `bin/claude-local`
+reads it too and passes the key on the command line, where other programs can see it
+([#8](https://github.com/PsychQuant/omlx-connector/issues/8)).
 
-The key is sent only to the address in `OMLX_BASE_URL`. A redirect to another address does
+The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
+a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
 not get it, and another machine gets it only over `https`. When oMLX refuses a request, the
 error says whether the key is missing, wrong or was held back.
 
-Without a key: oMLX can skip the check for programs on this machine. Set
-`auth.skip_api_key_verification` to `true` in its settings (`~/.omlx/settings.json`). It has an
-effect only while oMLX listens on this machine alone.
+Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
+oMLX app (`auth.skip_api_key_verification` in its settings file). It has an effect only while
+oMLX listens on this machine alone. Change it yourself and do not ask an agent to: the settings
+file also holds the key.
 
 `127.0.0.1` is the default rather than `localhost` because the latter can resolve to
 `::1` first, which a server bound only to IPv4 will refuse.

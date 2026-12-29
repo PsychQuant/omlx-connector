@@ -113,7 +113,8 @@ Two ways it was bypassed, both fixed in PR #28, are worth knowing before touchin
 The API key (`OMLX_TOKEN`) follows a stricter rule than the text: it goes only to the scheme,
 host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
 and to another machine only over `https`. `RedirectGate` sets or removes the header on every
-redirect. No message may contain the key. The spec is `docs/spectra/specs/server-credential/`,
+redirect. No message may contain the key: text from the server goes through
+`sanitizeErrorMessage(_:hiding:)`, and a URL is shown with `displayAddress`. The spec is `docs/spectra/specs/server-credential/`,
 and `AuthTokenTests` covers it.
 
 Any change touching config resolution should keep those tests passing without
