@@ -22,6 +22,8 @@ Claude is a cloud model. Text in a tool call has already reached it, and so does
 
 Every file tool SHALL accept `input_path` and `output_path`. Both SHALL be absolute paths or start with `~/`. `local_summarize`, `local_rewrite` and `local_classify` SHALL take either `text` or `input_path`, and refuse a call with both or with neither. `local_complete` always takes `prompt`; in a file call the text of the file follows the prompt. `input_path` without `output_path`, and `output_path` without `input_path`, SHALL be refused.
 
+The output file SHALL hold the result of the model, with a line break at the end. For `local_classify` it SHALL hold a JSON object with the category, whether the answer was one of the categories, and the answer itself.
+
 #### Scenario: The result goes to the output file
 
 - **WHEN** a file tool is called with the path of a text file and the path of a file that does not exist
@@ -32,6 +34,12 @@ Every file tool SHALL accept `input_path` and `output_path`. Both SHALL be absol
 - **GIVEN** an input file with the text `SECRET-INPUT`, and a model that answers `SECRET-RESULT alpha`
 - **WHEN** each file tool is called with that file and a new output path
 - **THEN** the request to the model contains `SECRET-INPUT`, and the output file contains `SECRET-RESULT`
+
+##### Example: what the files hold
+
+- **GIVEN** a model that answers `SECRET-RESULT alpha`
+- **WHEN** `local_rewrite` and `local_classify` with the categories `alpha` and `beta` are called with file paths
+- **THEN** the first file is `SECRET-RESULT alpha` and a line break, and the second is JSON with `category` `alpha`, `matched` true and `raw_response` `SECRET-RESULT alpha`
 
 #### Scenario: The parameters do not fit together
 
@@ -52,7 +60,9 @@ Every file tool SHALL accept `input_path` and `output_path`. Both SHALL be absol
 ---
 ### Requirement: The reply to a file call holds no content
 
-The reply to a file call SHALL hold only: the name of the task, the two paths, the number of characters of the input and of the output, whether the result was cut off at the token limit, the model, the time, and a fixed note. For `local_classify` it SHALL say whether the answer was one of the categories, and SHALL NOT hold the number of characters of the output: the caller knows the categories and could tell from the number which one it was. An error of a file call SHALL NOT hold text of the input file or text that oMLX sent. When oMLX answers with an error, the message SHALL name the status.
+The reply to a file call SHALL hold only: the name of the task, the two paths, the number of characters of the input, whether the result was cut off at the token limit, the model, the time, a fixed note, and for `local_classify` whether the answer was one of the categories. It SHALL NOT hold the size of the output: the caller wrote the question, and could tell `yes` from `no` by the size. When the result was cut off, the note SHALL say that the end is missing. An error of a file call SHALL NOT hold text of the input file or text that oMLX sent. When oMLX answers with an error, the message SHALL name the status, or, for a missing or refused API key and for a refused redirect, say what to do. It SHALL NOT tell the caller to read the log of oMLX.
+
+This protects against seeing the content by accident. It does not stop a caller that goes looking: the file system shows the size of a file, and `cut_off`, the time and `matched` say a little too.
 
 #### Scenario: The call succeeds
 
@@ -63,13 +73,13 @@ The reply to a file call SHALL hold only: the name of the task, the two paths, t
 
 - **GIVEN** an input file with `SECRET-INPUT`, and a model that answers `SECRET-RESULT alpha` with the reasoning `SECRET-THOUGHT`
 - **WHEN** each file tool is called with file paths
-- **THEN** no reply contains `SECRET`, and the reply of `local_classify` neither names the category `alpha` nor holds the number of characters of the output
+- **THEN** no reply contains `SECRET`, and the reply of `local_classify` does not name the category `alpha`, and no reply holds the size of the output
 
 ##### Example: a result that was cut off
 
 - **GIVEN** a model whose answer ends at the token limit
 - **WHEN** `local_rewrite` is called with file paths
-- **THEN** the reply says `"cut_off" : true`
+- **THEN** the reply says `"cut_off" : true` and `the end is missing`
 
 #### Scenario: The request to oMLX fails
 
@@ -113,7 +123,7 @@ The input SHALL be a regular file of at most 10 MB with UTF-8 text in it, and no
 ---
 ### Requirement: The output file is new and private
 
-The server SHALL create the output file itself, with read and write access for the user only, and SHALL NOT replace or change anything that exists at that path, also not a symbolic link. Before the model is asked, it SHALL refuse a path that exists or that cannot be the name of a file, a folder that does not exist, and a folder that the user cannot write in.
+The server SHALL create the output file itself, with read and write access for the user only, also when the folder has an access list that new files take over. It SHALL NOT replace or change anything that exists at that path, also not a symbolic link. Before the model is asked, it SHALL refuse a path that exists or that cannot be the name of a file, a folder that does not exist, a folder that the user cannot write in, a hidden file, a hidden folder, and `~/Library` except `CloudStorage` and `Mobile Documents`. Programs take their settings, and the system what to start, from such places. When the result cannot be written completely, the file SHALL be removed and the call SHALL fail.
 
 #### Scenario: The output path cannot be used
 
@@ -127,6 +137,9 @@ The server SHALL create the output file itself, with read and write access for t
 | a file | `already exists` |
 | a symbolic link to nothing | `already exists` |
 | nothing, and the folder is missing | `the folder does not exist` |
+| nothing, and the user cannot write in the folder | `no permission to write` |
+| `.profile`, a file in `.hidden`, or in a link to `.hidden` | `hidden files` |
+| a file in `~/Library`, also written `~/library` | `~/Library` |
 | nothing, and the path ends with `/` | `has to name a file` |
 | nothing, and the name has 300 characters | `File name too long` |
 
@@ -135,6 +148,12 @@ The server SHALL create the output file itself, with read and write access for t
 - **GIVEN** an output path that is free, and a model during whose answer another program creates a file there
 - **WHEN** the call wants to write the result
 - **THEN** the call fails with `already exists`, and the other file is unchanged
+
+##### Example: a disk that is full
+
+- **GIVEN** a limit after 4,096 bytes for every file
+- **WHEN** a result of 100,000 characters is written
+- **THEN** the call fails with `was removed`, and there is no output file
 
 #### Scenario: The output file is created
 
@@ -146,6 +165,12 @@ The server SHALL create the output file itself, with read and write access for t
 - **GIVEN** a new output path
 - **WHEN** `local_summarize` is called with file paths
 - **THEN** the output file has the access rights `600`
+
+##### Example: a folder that shares its files
+
+- **GIVEN** a folder with the access rule `everyone allow read,file_inherit`
+- **WHEN** a file call writes its result there
+- **THEN** the output file has the access rights `600` and no access rule
 
 ---
 ### Requirement: Descriptions say what each form protects
@@ -163,3 +188,19 @@ The descriptions of the file tools, the skill, the README and `mcpb/PRIVACY.md` 
 - **WHEN** the descriptions of the four file tools are read
 - **THEN** each contains `input_path` and `has already been sent`, and none contains `never sent` or `never leaves`
 - **AND** none of the four is marked as read-only, and none as destructive
+
+---
+### Requirement: A request that takes too long is reported as that
+
+When oMLX does not answer within the time limit, the error of any tool SHALL name the limit and `OMLX_TIMEOUT`, and SHALL NOT say that no server responds.
+
+#### Scenario: A request takes too long
+
+- **WHEN** oMLX accepts a request and does not answer within the limit
+- **THEN** the error names the limit
+
+##### Example: the time limit
+
+- **GIVEN** a server that answers after 1.3 seconds, and a limit of 1 second
+- **WHEN** `local_summarize` is called with a text, and with file paths
+- **THEN** both errors contain `did not answer within 1 seconds` and `OMLX_TIMEOUT`
