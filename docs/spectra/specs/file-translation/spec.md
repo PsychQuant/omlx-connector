@@ -86,7 +86,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 ---
 ### Requirement: Problems are marked and do not stop the rest
 
-When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests fail, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent until a request that is still running succeeds, and the file SHALL mark what was never sent. In a number, a minus sign SHALL count, written as `-`, `−`, `–`, `－` or `‐`, and a point or hyphen after a Latin, Greek or Cyrillic letter, a digit or a bracket SHALL NOT. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file. When the caller cancels the call, no further part SHALL be sent, and there SHALL be no output file.
+When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests fail, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent until oMLX translates, or refuses because of its text, a request that is still running, and the file SHALL mark what was never sent. In a number, a minus sign SHALL count, written as `-`, `−`, `–`, `－` or `‐`, and a point or hyphen after a letter, a digit or a closing bracket SHALL NOT. After a Chinese, Japanese or Korean character, `%` or `°`, a hyphen can be either: such a number SHALL match with and without the sign. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file. When the caller cancels the call, no further part SHALL be sent, and there SHALL be no output file.
 
 #### Scenario: The caller cancels
 
@@ -134,6 +134,12 @@ When a part cannot be translated because oMLX refuses it, or answers nothing or 
 - **WHEN** the document is translated
 - **THEN** the reply lists pages 3 to 8 as failed, the others are translated, and up to four are sent at a time again
 
+##### Example: a refusal after an outage
+
+- **GIVEN** 20 pages, and a server that cannot be reached for pages 3 to 8 and then refuses page 2 with status 400
+- **WHEN** the document is translated
+- **THEN** the reply lists pages 2 to 8 as failed, and the others are translated
+
 ##### Example: an answer without text
 
 - **GIVEN** two pages, and a model that answers the second with a space and a line break
@@ -176,7 +182,15 @@ When a part cannot be translated because oMLX refuses it, or answers nothing or 
 | `r = -0.45, 10^-5` | `r = −0.45，10^–5` | none |
 | `Fig.3 and p.12, shown.5 (al.2019)` | `圖3、第12頁、5（2019）` | none |
 | `The r was -0.45, p = .05` | `相關為-0.45，p值為.05` | none |
-| `相關為-0.45` | `The r was 0.45` | `-0.45` |
+| `介白素-6 於 2019年-2020年` | `interleukin-6 in 2019-2020` | none |
+| `interleukin-6, 2019 to 2020` | `介白素-6，2019年-2020年` | none |
+| `5%-10%, 20°-30°` | `5% 至 10%，20 到 30 度` | none |
+| `model 2: -0.45` | `模型二-0.45` | `2` |
+| `model 2: -0.45` | `模型二 0.45` | `2`, `-0.45` |
+| `-3 and 3` | `為-3 與 3` | none |
+| `為-3 與 -3` | `-3` | `-3` |
+| `95% CI [-0.45, 0.12] (-0.3)` | `95% CI [0.45, 0.12] (0.3)` | `-0.45`, `-0.3` |
+| `ＣＯＶＩＤ-19, số-5, （2019）-7` | `19, 5, 2019, 7` | none |
 | `10-12 and COVID-19` | `10–12 與 COVID-19` | none |
 | `p < .05` | `p < 0.05` | `.05` |
 
@@ -263,3 +277,9 @@ Everything in the output file that comes from the document, the model or the par
 - **GIVEN** `<i>x</i>` as the file name, the language, the model, a label, an original, a translation, a number and the text of an error
 - **WHEN** the file is made
 - **THEN** it does not contain `<i>`, shows each of them as text, and has `translate="no"` and `notranslate`
+
+##### Example: a password in the address
+
+- **GIVEN** `http://user:secret@127.0.0.1:1/v1` as the address of oMLX, and no server there
+- **WHEN** a request fails
+- **THEN** the error names `http://127.0.0.1:1` and not the password
