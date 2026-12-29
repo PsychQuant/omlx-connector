@@ -34,10 +34,11 @@ final class OmlxConnectorServer {
     private let translationClient: any OmlxClienting
     private let tools: [Tool]
 
-    /// `translationClient` talks to the same server and waits longer.
-    init(client: any OmlxClienting, translationClient: (any OmlxClienting)? = nil) async {
+    /// `translationClient` talks to the same server and waits longer. It has no default, so
+    /// that nobody loses the longer limit without noticing.
+    init(client: any OmlxClienting, translationClient: any OmlxClienting) async {
         self.client = client
-        self.translationClient = translationClient ?? client
+        self.translationClient = translationClient
         self.tools = Self.defineTools()
 
         server = Server(
@@ -302,9 +303,18 @@ final class OmlxConnectorServer {
                     content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)],
                     isError: true)
             }
+            // Claude Code gives up on a call after 30 minutes without an answer or progress.
+            // Numbers only: this goes to the caller, too.
+            let token = params._meta?.progressToken
+            let progress: @Sendable (Int, Int) async -> Void = { [server = self.server] done, all in
+                guard let token else { return }
+                try? await server.notify(
+                    ProgressNotification.message(
+                        .init(progressToken: token, progress: Double(done), total: Double(all))))
+            }
             do {
                 let result = try await self.executeToolCall(
-                    name: params.name, arguments: params.arguments ?? [:])
+                    name: params.name, arguments: params.arguments ?? [:], progress: progress)
                 return CallTool.Result(
                     content: [.text(text: result, annotations: nil, _meta: nil)])
             } catch {
@@ -320,13 +330,16 @@ final class OmlxConnectorServer {
     }
 
     /// Internal, not private: tests assert that every declared tool name dispatches.
-    func executeToolCall(name: String, arguments: [String: Value]) async throws -> String {
+    /// `progress` is called with the finished and all steps of a call that takes long.
+    func executeToolCall(
+        name: String, arguments: [String: Value], progress: @escaping @Sendable (Int, Int) async -> Void = { _, _ in }
+    ) async throws -> String {
         switch name {
         case "local_summarize": return try await handleSummarize(arguments)
         case "local_rewrite": return try await handleRewrite(arguments)
         case "local_classify": return try await handleClassify(arguments)
         case "local_complete": return try await handleComplete(arguments)
-        case "local_translate": return try await handleTranslate(arguments)
+        case "local_translate": return try await handleTranslate(arguments, progress: progress)
         case "local_models": return try await handleModels(arguments)
         default: throw ToolError.unknownTool(name)
         }
@@ -555,9 +568,14 @@ final class OmlxConnectorServer {
         return try render(result, extra: ["task": "complete"])
     }
 
-    private func handleTranslate(_ args: [String: Value]) async throws -> String {
+    private func handleTranslate(
+        _ args: [String: Value], progress: @escaping @Sendable (Int, Int) async -> Void
+    ) async throws -> String {
         guard let language = args["language"]?.stringValue, !Translation.isBlank(language) else {
             throw ToolError.invalidParameter("language is required")
+        }
+        guard language.count <= Translation.maxLanguageCharacters, !language.contains(where: \.isNewline) else {
+            throw ToolError.invalidParameter("language must be the name of a language")
         }
         guard let files = try files(in: args) else {
             throw ToolError.invalidParameter("input_path and output_path are required")
@@ -567,12 +585,18 @@ final class OmlxConnectorServer {
         }
         let text = try TextFile.read(files.input)
         let (parts, pages) = Translation.parts(of: text)
+        guard parts.count <= Translation.maxParts else {
+            throw ToolError.invalidParameter(
+                "input_path: \(parts.count) parts are too many for one call, at most \(Translation.maxParts). "
+                    + "Divide the file.")
+        }
         let start = Date()
         let outcomes: [Translation.Outcome]
         let model: String
         do {
             (outcomes, model) = try await Translation.run(
-                parts, language: language, model: args["model"]?.stringValue, client: translationClient)
+                parts, language: language, model: args["model"]?.stringValue, client: translationClient,
+                progress: progress)
         } catch {
             throw withoutServerText(error)
         }

@@ -146,6 +146,27 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(count, 3)
     }
 
+    // spectra-scenario: file-translation / The parameters are not usable / too many parts
+    func testTooManyPartsAreRefused() async throws {
+        let model = FakeModel()
+        let result = try await translate(String(repeating: "a\u{0C}", count: 2001), with: model)
+        XCTAssertTrue(result.failed && result.reply.contains("2001 parts are too many"), result.reply)
+        let count = await model.requests.count
+        XCTAssertEqual(count, 0)
+    }
+
+    // spectra-scenario: file-translation / A document is translated / where a text is cut
+    func testATextIsCutAtTheBestPlace() {
+        for (text, first) in [
+            ("aaaa bbbb\n\ncccc dddd", "aaaa bbbb\n\n"), ("aaaa bbbb\ncccc dddd", "aaaa bbbb\n"),
+            ("你真的這樣想？我不這樣想", "你真的這樣想？"), ("So? Yes! And more words", "So? Yes! "),
+            ("aaaa bbbb cccc dddd", "aaaa bbbb "), ("aaaabbbbccccdddd", "aaaabbbbcccc"),
+            ("a\n\nbbbbbbb cccccccc", "a\n\nbbbbbbb "),
+        ] {
+            XCTAssertEqual(Translation.divide(text, limit: text.contains("你") ? 9 : 12).first, first, text)
+        }
+    }
+
     /// Random texts: the pieces together are the text, and no piece is over the limit.
     func testDividingLosesNothing() {
         var random = SeededGenerator(state: 48)
@@ -189,6 +210,59 @@ final class TranslationTests: XCTestCase {
         XCTAssertNil(result.html)
     }
 
+    // spectra-scenario: file-translation / A part fails / a model that cannot be used
+    func testAModelThatCannotBeUsedEndsTheCallAtOnce() async throws {
+        for status in [404, 409, 503, 507] {
+            let model = FakeModel { _ in .fails(.httpError(status: status, message: "SECRET")) }
+            let result = try await translate("a\u{0C}b\u{0C}c", with: model)
+            XCTAssertTrue(result.failed && result.reply.contains("HTTP \(status)"), result.reply)
+            let count = await model.requests.count
+            XCTAssertEqual(count, 1, "\(status)")
+        }
+    }
+
+    // spectra-scenario: file-translation / A part fails / the server disappears
+    func testWhenTheServerDisappearsTheRestIsNotSent() async throws {
+        let model = FakeModel { $0.contains("good") ? .normal : .fails(.serverUnreachable(baseURL: "http://127.0.0.1:1")) }
+        let text = (["good"] + (2...40).map(String.init)).joined(separator: "\u{0C}")
+        let result = try await translate(text, with: model)
+        XCTAssertFalse(result.failed, result.reply)
+        XCTAssertEqual((try fields(result.reply)["failed"] as? [String])?.count, 39)
+        let html = try XCTUnwrap(result.html)
+        XCTAssertTrue(html.contains("T:good") && html.contains("Not translated: Not sent"))
+        let count = await model.requests.count
+        XCTAssertLessThan(count, 12)
+    }
+
+    // spectra-scenario: file-translation / A part fails / a model that refuses every text
+    func testAModelThatRefusesEveryTextEndsTheCallAfterThree() async throws {
+        let model = FakeModel { _ in .fails(.httpError(status: 400, message: "not a chat model")) }
+        let result = try await translate((1...30).map(String.init).joined(separator: "\u{0C}"), with: model)
+        XCTAssertTrue(result.failed && result.reply.contains("HTTP 400"), result.reply)
+        let count = await model.requests.count
+        XCTAssertEqual(count, 3)
+    }
+
+    // spectra-scenario: file-translation / A translation takes long / progress
+    func testProgressIsReportedAfterEveryPart() async throws {
+        actor Log {
+            private(set) var steps: [[Int]] = []
+            func add(_ done: Int, _ all: Int) { steps.append([done, all]) }
+        }
+        let log = Log()
+        _ = try await Translation.run(
+            Translation.parts(of: "a\u{0C} \u{0C}b\u{0C}c\u{0C}d").parts, language: "x", model: nil, client: FakeModel(),
+            progress: { await log.add($0, $1) })
+        let steps = await log.steps
+        XCTAssertEqual(steps, [[1, 4], [2, 4], [3, 4], [4, 4]])
+    }
+
+    // spectra-scenario: file-translation / A part fails / an answer without text
+    func testAnAnswerOfWhiteSpaceIsMarkedAsFailed() async throws {
+        let result = try await translate("a\u{0C}b", with: FakeModel { $0 == "b" ? .answers(" \n") : .normal })
+        XCTAssertEqual(try fields(result.reply)["failed"] as? [String], ["2"])
+    }
+
     // spectra-scenario: file-translation / A part fails / the server cannot be used
     func testAServerThatCannotBeUsedEndsTheCallAtOnce() async throws {
         let model = FakeModel { _ in .fails(.apiKeyRequired(baseURL: "http://127.0.0.1:1")) }
@@ -225,7 +299,10 @@ final class TranslationTests: XCTestCase {
     // spectra-scenario: file-translation / A translation is started / the time limit
     func testATranslationGetsMoreTime() {
         for (value, seconds) in [(nil, 600.0), ("30", 600), ("900", 900)] {
-            XCTAssertEqual(Translation.timeout(value.map { ["OMLX_TIMEOUT": $0] } ?? [:]), seconds)
+            let clients = OmlxClient.pair(
+                baseURL: URL(string: "http://127.0.0.1:1")!, authToken: nil,
+                environment: value.map { ["OMLX_TIMEOUT": $0] } ?? [:])
+            XCTAssertEqual(clients.translation.timeout, seconds)
         }
     }
 
@@ -236,6 +313,9 @@ final class TranslationTests: XCTestCase {
             ("p = 0.05, N = 1,234.", "p = 0.5，N = 1234。", ["0.05", "1,234"]),
             ("p < .001 in 2 of 2", "p < .001，2 之中", ["2"]),
             ("Fig. 3. See 4.", "圖 3。見 4。", []),
+            ("r = -0.45", "r = 0.45", ["-0.45"]), ("r = -0.45, 10^-5", "r = −0.45，10^–5", []),
+            ("Fig.3 and p.12, shown.5 (al.2019)", "圖3、第12頁、5（2019）", []),
+            ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]
         for (original, translation, missing) in rows {
             XCTAssertEqual(Translation.missingNumbers(from: original, in: translation), missing, original)
@@ -244,6 +324,16 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(try fields(result.reply)["check_numbers"] as? [String], ["2"])
         XCTAssertTrue(result.html?.contains("they are not in the translation: 34<") ?? false)
         XCTAssertFalse(result.reply.contains("34"), result.reply)
+    }
+
+    // spectra-scenario: file-translation / The document contains HTML / markup in names and errors
+    func testMarkupFromEverywhereElseIsShownAsText() {
+        let raw = "<i>x</i>"
+        let html = Translation.page(
+            title: raw, language: raw, model: raw, parts: [.init(label: raw, text: raw), .init(label: "2", text: "t")],
+            outcomes: [.failed(raw), .translated(raw, cutOff: true, missingNumbers: [raw])], hasPages: true)
+        XCTAssertFalse(html.contains("<i>"))
+        XCTAssertEqual(html.components(separatedBy: "&lt;i&gt;x&lt;/i&gt;").count, 1 + 9)
     }
 
     // spectra-scenario: file-translation / The document contains HTML / markup in the text
@@ -261,6 +351,8 @@ final class TranslationTests: XCTestCase {
     func testCallsThatCannotWorkAreRefused() async throws {
         let rows: [([String: Value], String)] = [
             (["language": .string(" ")], "language is required"),
+            (["language": .string(String(repeating: "x", count: 61))], "must be the name of a language"),
+            (["language": .string("English\nand more")], "must be the name of a language"),
             (["output_path": .string(path("out.md"))], "must end with .html"),
             (["output_path": .null], "output_path is required"),
             (["output_path": .string(path("in.txt"))], "already exists"),
@@ -284,5 +376,12 @@ private struct SeededGenerator: RandomNumberGenerator {
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
+    }
+}
+
+extension OmlxConnectorServer {
+    /// For tests in which it does not matter that translations get their own client.
+    convenience init(client: any OmlxClienting) async {
+        await self.init(client: client, translationClient: client)
     }
 }

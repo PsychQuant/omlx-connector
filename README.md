@@ -245,16 +245,27 @@ The first four take the text itself, or `input_path` and `output_path`: see
 PDF with a text layer, extract the text first; `pdftotext` (from Poppler) keeps the pages:
 
 ```bash
-pdftotext -layout paper.pdf paper.txt
+pdftotext paper.pdf paper.txt
 ```
+
+Do not add `-layout` for a paper with two columns: it puts the two halves of a line next to
+each other, and the model gets broken sentences. For one column with many tables it helps.
 
 Then ask Claude to translate `paper.txt` into `paper.zh.html`, by path. The HTML file shows the
 original on the left and the translation on the right, page by page. It marks pages that
 failed, that were cut off, and numbers of the original that the translation does not have.
 Nobody has checked the translation: that is why the original is next to it.
 
+A long document takes long: 100 pages are about 20 minutes on a fast Mac. The tool reports its
+progress, so Claude Code does not give up on it.
+
+Claude gets the two paths, the size of the input, the numbers of pages and parts, which of them
+failed, were cut off or have numbers to check, the model and the time. It gets nothing of the
+text.
+
 It sends four pages at a time and allows each 10 minutes, or `OMLX_TIMEOUT` if that is
-longer. The file is written at the end: when the call is cancelled, there is none. Set `OMLX_MODEL`, or name a model: without either, the first loaded model is used, and
+longer. The file is written at the end: when the call is cancelled, there is none. One call takes at
+most 2,000 parts of up to 2,500 characters. Set `OMLX_MODEL`, or name a model: without either, the first loaded model is used, and
 that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
 
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
@@ -318,7 +329,7 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
-| `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
+| `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom. `local_translate` waits at least 600 |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |
 
 ### oMLX with an API key
