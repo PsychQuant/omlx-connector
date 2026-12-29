@@ -20,7 +20,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 
 ### Requirement: A text file becomes one page with both languages
 
-`local_translate` SHALL take `input_path`, `output_path` and `language`, and optionally `model`. The rules of `file-delegation` for the two files apply: the input is a UTF-8 text file, the output is a new file that only the user can read. The output SHALL be one HTML file with every part in the order of the document, and for each part its label, the original and the translation. A part without text SHALL be shown and not sent to the model. The first part with text SHALL be sent alone, and the model that answers it SHALL be used for all others. The others SHALL be sent at most four at a time. A text that is too long for one request SHALL be cut at a blank line, the end of a line, the end of a sentence or a space, in this order of preference, and nothing of it SHALL be lost but white space at its end.
+`local_translate` SHALL take `input_path`, `output_path` and `language`, and optionally `model`. The rules of `file-delegation` for the two files apply: the input is a UTF-8 text file, the output is a new file that only the user can read. The output SHALL be one HTML file with every part in the order of the document, and for each part its label, the original and the translation. A part without text SHALL be shown and not sent to the model. The parts with text SHALL be sent one at a time until one is translated, and the model that translated it SHALL be used for all others. The others SHALL be sent at most four at a time. A text that is too long for one request SHALL be cut at a blank line, the end of a line, the end of a sentence (`.`, `?` or `!` with a space, or `。`, `？`, `！`) or a space, in this order of preference, at the last such place that is not in the first quarter of what fits, and otherwise at the limit; and nothing of it SHALL be lost but white space at its end. A text of more than 2,000 parts SHALL be refused. `language` SHALL be a name: at most 60 characters without a line break.
 
 #### Scenario: A document is translated
 
@@ -51,6 +51,17 @@ A reader wants a long text in another language, and the text must not reach a cl
 - **WHEN** the document is translated
 - **THEN** the file has `Page 1`, `Page 2` with a note that there is no text, `Page 3` and `Page 3 (2)`, and three requests were sent
 
+##### Example: where a text is cut
+
+| text, with a limit of 12 characters | the first piece ends |
+|---|---|
+| two paragraphs | after the blank line |
+| two lines | after the line break |
+| `So? Yes! And more words` | after `Yes! ` |
+| words | after a space |
+| one long word | after 12 characters |
+| a blank line after the first character, then words | after a space |
+
 #### Scenario: The parameters are not usable
 
 - **WHEN** a parameter is missing or does not fit
@@ -61,14 +72,45 @@ A reader wants a long text in another language, and the text must not reach a cl
 | the call | the error contains |
 |---|---|
 | a blank `language` | `language is required` |
+| a `language` of 61 characters, or with a line break | `must be the name of a language` |
 | an output path that ends with `.md` | `must end with .html` |
 | no output path | `output_path is required` |
 | an output path where a file exists | `already exists` |
 
+##### Example: too many parts
+
+- **GIVEN** a document of 2,001 pages
+- **WHEN** it is to be translated
+- **THEN** the call is refused with `2001 parts are too many`, and nothing is sent
+
 ---
 ### Requirement: Problems are marked and do not stop the rest
 
-When a part cannot be translated because oMLX refuses it or answers nothing, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX cannot be used, the call SHALL fail at once. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file. When the caller cancels the call, no further part SHALL be sent, and there SHALL be no output file.
+When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests are refused, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent, and the file SHALL mark the rest as not sent. In a number, a minus sign SHALL count, however it is written, and a point or hyphen after a letter, a digit or a bracket SHALL NOT. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file. When the caller cancels the call, no further part SHALL be sent, and there SHALL be no output file.
+
+##### Example: a model that cannot be used
+
+- **GIVEN** three pages, and a server that answers with 404, 409, 503 or 507
+- **WHEN** the document is translated
+- **THEN** the call fails with the status after one request
+
+##### Example: a model that refuses every text
+
+- **GIVEN** 30 pages, and a server that answers every request with status 400
+- **WHEN** the document is translated
+- **THEN** the call fails with `HTTP 400` after three requests
+
+##### Example: the server disappears
+
+- **GIVEN** 40 pages, and a server that cannot be reached after the first
+- **WHEN** the document is translated
+- **THEN** fewer than 12 requests are sent, the file has the first translation, and the reply lists the other 39 pages as failed
+
+##### Example: an answer without text
+
+- **GIVEN** two pages, and a model that answers the second with a space and a line break
+- **WHEN** the document is translated
+- **THEN** the reply lists page `2` as failed
 
 #### Scenario: The caller cancels
 
@@ -117,11 +159,16 @@ When a part cannot be translated because oMLX refuses it or answers nothing, the
 | `p = 0.05, N = 1,234.` | `p = 0.5，N = 1234。` | `0.05`, `1,234` |
 | `p < .001 in 2 of 2` | `p < .001，2 之中` | `2` |
 | `Fig. 3. See 4.` | `圖 3。見 4。` | none |
+| `r = -0.45` | `r = 0.45` | `-0.45` |
+| `r = -0.45, 10^-5` | `r = −0.45，10^–5` | none |
+| `Fig.3 and p.12, shown.5 (al.2019)` | `圖3、第12頁、5（2019）` | none |
+| `10-12 and COVID-19` | `10–12 與 COVID-19` | none |
+| `p < .05` | `p < 0.05` | `.05` |
 
 ---
 ### Requirement: A translation gets more time
 
-A request of `local_translate` SHALL be given 600 seconds, or `OMLX_TIMEOUT` when that is more.
+A request of `local_translate` SHALL be given 600 seconds, or `OMLX_TIMEOUT` when that is more. When the caller asked for progress, the server SHALL send it the numbers of finished and of all parts with text after every part, and nothing else. A client can give up on a call that is silent for too long.
 
 #### Scenario: A translation is started
 
@@ -136,10 +183,21 @@ A request of `local_translate` SHALL be given 600 seconds, or `OMLX_TIMEOUT` whe
 | `30` | 600 |
 | `900` | 900 |
 
+#### Scenario: A translation takes long
+
+- **WHEN** a part is finished
+- **THEN** the caller gets a new number
+
+##### Example: progress
+
+- **GIVEN** four pages with text and an empty one
+- **WHEN** the document is translated
+- **THEN** the progress is 1, 2, 3 and 4 of 4
+
 ---
 ### Requirement: The reply of a translation holds no content
 
-The reply SHALL hold only: the name of the task, the two paths, the number of characters of the input, the number of pages and of parts, the labels of the parts that failed, were cut off or have numbers to check, the model, the time, and a fixed note. An error of the call SHALL NOT hold text of the document or text that oMLX sent. The output file may: it is for the user. The description of the tool SHALL say that text that the agent reads has already been sent, and that it is to read neither file of a confidential document.
+The reply SHALL hold only: the name of the task, the two paths, the number of characters of the input, the number of pages and of parts, the labels of the parts that failed, were cut off or have numbers to check, the model, the time, and a fixed note. An error of the call SHALL NOT hold text of the document or text that oMLX sent. The output file may: it is for the user. A caller that goes looking can still learn a little from the lists of parts, because it chooses `language`. The description of the tool SHALL say that text that the agent reads has already been sent, and that it is to read neither file of a confidential document.
 
 #### Scenario: An agent reads the tool list
 
@@ -166,7 +224,7 @@ The reply SHALL hold only: the name of the task, the two paths, the number of ch
 ---
 ### Requirement: Text in the output file is only text
 
-Everything in the output file that comes from the document, the model or the parameters SHALL be escaped, and the file SHALL forbid scripts and loading anything.
+Everything in the output file that comes from the document, the model or the parameters SHALL be escaped, the text of an error, the file name and the name of the model too, and the file SHALL forbid scripts and loading anything.
 
 #### Scenario: The document contains HTML
 
@@ -178,3 +236,9 @@ Everything in the output file that comes from the document, the model or the par
 - **GIVEN** a document with `<script>alert(1)</script><img src=x onerror="alert('2')">&amp;`, and a model that repeats it
 - **WHEN** the document is translated
 - **THEN** the file contains neither `<script` nor `<img`, shows the text twice in escaped form, and has a policy with `default-src 'none'`
+
+##### Example: markup in names and errors
+
+- **GIVEN** `<i>x</i>` as the file name, the language, the model, a label, an original, a translation, a number and the text of an error
+- **WHEN** the file is made
+- **THEN** it does not contain `<i>`, and shows each of them as text
