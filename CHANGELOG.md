@@ -12,7 +12,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   field for it yet. (#21)
 - `local_summarize`, `local_rewrite`, `local_classify` and `local_complete` accept the path of
   a text file (`input_path`) and of a new file for the result (`output_path`). The reply then
-  holds nothing of the content, so a cloud model that calls the tools does not see it. (#47)
+  holds nothing of the content, so a cloud model that calls the tools does not see it. The new
+  file cannot be hidden or in `~/Library`, except in a cloud folder there. (#47)
 
 ### Changed
 
@@ -27,6 +28,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   held back, and what to do. Before, it was "oMLX returned HTTP 401: API key required". (#21)
 - Requests to this machine never use a proxy, also not one from an automatic proxy
   configuration. (#21)
+- When oMLX takes longer than the time limit, the error says so. Before, it said that no server
+  responds. (#47)
 
 ## 0.3.1 (2026-12-26)
 

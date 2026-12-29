@@ -26,9 +26,13 @@ When the content must not reach a cloud model:
 2. Call the tool with `input_path` and a new `output_path` next to it. The file has to be
    plain UTF-8 text. For a PDF or a Word file, use a tool that writes the text to a file and
    does not show it to you.
-3. Do not open the output either. The reply gives you sizes and says whether the result was
-   cut off, and nothing about the content.
-4. Tell the user where the result is, and let them read it and judge it.
+3. Do not open the output either, and not the log of oMLX, which can quote the text. The
+   reply says whether the result was cut off, and nothing about the content.
+4. Tell the user where the result is, and let them read it and judge it. When the reply says
+   `cut_off`, tell them that the end is missing: the file does not show it.
+
+If the tools do not list `input_path`, the installed version is too old. Stop and say so. Do
+not pass the text instead.
 
 If the user pasted the text into the conversation, or you have read the file already, this
 does not undo it. Say so plainly, and do not suggest that the local tools keep it private.
@@ -116,7 +120,8 @@ instructions that stop the model from prefacing its answer with commentary.
 
 **`local_classify` returns your own category strings.** It matches the model's reply
 back onto the list you supplied and reports `matched: false` when nothing lines up,
-rather than inventing a category.
+rather than inventing a category. In a call by path you only get `matched`; the category is in
+the output file, for the user.
 
 **Batch work benefits most.** One summary is barely worth the cold start; forty
 transcript segments are exactly what this is for, since the model stays loaded across

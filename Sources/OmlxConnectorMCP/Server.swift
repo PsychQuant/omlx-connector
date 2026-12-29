@@ -154,8 +154,8 @@ final class OmlxConnectorServer {
                 description: """
                     Assign text to one of a set of categories, with a model running on this \
                     machine: routing messages, tagging transcript segments, sorting records. \
-                    \(confidentialityNote) With a file, the category is in the output file too, \
-                    not in the reply.
+                    \(confidentialityNote) With a file, the output file holds the category as JSON, and the \
+                    reply does not name it.
                     """,
                 inputSchema: .object([
                     "type": .string("object"),
@@ -344,12 +344,9 @@ final class OmlxConnectorServer {
         }
     }
 
-    /// Whether the size of the output is safe to reply. The caller chose the categories of
-    /// `local_classify`, so it could tell from the size which of them the file got.
-    private func tells(_ task: String) -> Bool { task != "classify" }
-
     /// Writes `result` to the output file, and returns a reply that says nothing about the
-    /// content.
+    /// content. That includes its size: the caller wrote the question, so the size of "yes"
+    /// or "no" is the answer.
     private func finish(
         _ result: CompletionResult, output: String, task: String, source: Source,
         files: Source.Files, extra: [String: Any] = [:]
@@ -360,11 +357,12 @@ final class OmlxConnectorServer {
         payload["input_path"] = files.input
         payload["output_path"] = files.output
         payload["input_characters"] = source.text.count
-        if tells(task) { payload["output_characters"] = output.count }
-        payload["cut_off"] = result.finishReason == "length"
+        let cutOff = result.finishReason == "length"
+        payload["cut_off"] = cutOff
         payload["model"] = result.model
         payload["elapsed_seconds"] = result.elapsedSeconds ?? NSNull()
         payload["note"] = "If the content is confidential, read neither file. Tell the user where the result is."
+            + (cutOff ? " Say that the end is missing." : "")
         return try formatJSON(payload)
     }
 

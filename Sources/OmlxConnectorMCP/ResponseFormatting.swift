@@ -68,7 +68,8 @@ func withoutServerText(_ error: Error) -> Error {
 }
 
 private let withheldServerText =
-    "the text of the error is not shown, because it can quote the file. See the oMLX log."
+    "the text of the error is not shown, because it can quote the file. The user can look in "
+    + "the log of oMLX. If the content is confidential, do not read that log yourself."
 
 /// Serialize a JSON payload with stable key order.
 ///

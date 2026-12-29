@@ -11,7 +11,8 @@ in a tool call and the text in the reply.
 
 To keep a text from the cloud model, do not paste it. Name a file: the tools accept
 `input_path` and `output_path`. This server then reads the file, sends the text to oMLX,
-writes the result to the new file, and answers with the two paths, sizes and times. The
+writes the result to the new file, and answers with the two paths, the size of the input and
+the time. The
 reply and the error messages hold nothing of the text. This protects the text as long as
 nothing else shows the two files to the cloud model.
 
@@ -86,8 +87,8 @@ host application may capture in its logs. Suppress it with
 `OMLX_CONNECTOR_NO_BANNER=1`.
 
 Error messages may quote responses from the oMLX server. These are sanitized of
-control characters before display, and bounded in length. Your input text is not
-echoed into error messages.
+control characters before display, and bounded in length. Such a response can quote text that
+was passed in the call. When the text came from a file, the response is not quoted at all.
 
 ## Third parties
 

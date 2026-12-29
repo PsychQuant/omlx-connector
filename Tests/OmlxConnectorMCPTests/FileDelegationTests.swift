@@ -96,13 +96,13 @@ final class FileDelegationTests: XCTestCase {
             // A closed list: a new field has to be judged before it goes to the caller.
             let fields = try XCTUnwrap(
                 JSONSerialization.jsonObject(with: Data(reply.text.utf8)) as? [String: Any])
-            // The size of the output would tell which category it was.
+            // The size of the output is not in it: it would tell a "yes" from a "no".
             XCTAssertEqual(
-                Set(fields.keys),
-                Set([
+                Set(fields.keys).subtracting(tool == "local_classify" ? ["matched"] : []),
+                [
                     "task", "input_path", "output_path", "input_characters", "cut_off", "model",
-                    "elapsed_seconds", "note", tool == "local_classify" ? "matched" : "output_characters",
-                ]), tool)
+                    "elapsed_seconds", "note",
+                ], tool)
             XCTAssertEqual(fields["input_characters"] as? Int, 12, tool)
         }
     }
@@ -134,8 +134,11 @@ final class FileDelegationTests: XCTestCase {
         // local_complete always has a prompt, so only the pairing of the paths applies.
         for row in rows where row.message.contains("output_path") {
             let arguments = row.arguments.filter { $0.key != "text" }.merging(["prompt": .string("p")]) { $1 }
-            let reply = await call("local_complete", arguments, client: RecordingClient())
-            XCTAssertTrue(reply.text.contains(row.message), reply.text)
+            let client = RecordingClient()
+            let reply = await call("local_complete", arguments, client: client)
+            XCTAssertTrue(reply.failed && reply.text.contains(row.message), reply.text)
+            let prompts = await client.prompts
+            XCTAssertTrue(prompts.isEmpty, row.message)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: output))
     }
@@ -150,6 +153,7 @@ final class FileDelegationTests: XCTestCase {
                     "instruction": .string("fix"), "input_path": .string(input),
                     "output_path": .string(path("\(reason).txt")),
                 ], client: RecordingClient(finishReason: reason))
+            XCTAssertEqual(reply.text.contains("Say that the end is missing."), reason == "length", reply.text)
             XCTAssertTrue(reply.text.contains(expected), reply.text)
         }
     }
@@ -224,7 +228,17 @@ final class FileDelegationTests: XCTestCase {
     func testAnOutputPathThatExistsIsRefusedBeforeTheModelIsAsked() async throws {
         let existing = try write(Data("keep".utf8), "existing.txt")
         try FileManager.default.createSymbolicLink(atPath: path("link"), withDestinationPath: path("nowhere"))
+        for folder in ["locked", ".hidden"] {
+            try FileManager.default.createDirectory(atPath: path(folder), withIntermediateDirectories: false)
+        }
+        try FileManager.default.createSymbolicLink(atPath: path("shown"), withDestinationPath: path(".hidden"))
+        XCTAssertEqual(chmod(path("locked"), 0o500), 0)
+        defer { chmod(path("locked"), 0o700) }
         let rows = [
+            (path("locked/out.txt"), "no permission to write"),
+            (path(".profile"), "hidden files"), (path(".hidden/out.txt"), "hidden files"),
+            (path("shown/out.txt"), "hidden files"), ("~/Library/omlx-test.txt", "~/Library"),
+            ("~/library/Preferences/omlx-test.txt", "~/Library"),
             (existing, "already exists"), (path("link"), "already exists"),
             (path("no/such/out.txt"), "the folder does not exist"),
             (path("new") + "/", "has to name a file"),
@@ -264,6 +278,87 @@ final class FileDelegationTests: XCTestCase {
             client: RecordingClient())
         let attributes = try FileManager.default.attributesOfItem(atPath: output)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    }
+
+    // spectra-scenario: file-delegation / The output file is created / a folder that shares its files
+    func testTheAccessListOfTheFolderIsNotTakenOver() async throws {
+        func run(_ tool: String, _ arguments: [String]) throws -> String {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: tool)
+            process.arguments = arguments
+            process.standardOutput = pipe
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+            return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+        let input = try input()
+        _ = try run("/bin/chmod", ["+a", "everyone allow read,file_inherit", folder.path])
+        let plain = try write(Data("x".utf8), "plain.txt")
+        XCTAssertTrue(try run("/bin/ls", ["-le", plain]).contains("inherited allow read"), "the test needs this")
+
+        let output = path("private.txt")
+        let reply = await call(
+            "local_summarize", ["input_path": .string(input), "output_path": .string(output)],
+            client: RecordingClient())
+        XCTAssertFalse(reply.failed, reply.text)
+        let listing = try run("/bin/ls", ["-le", output])
+        XCTAssertTrue(listing.hasPrefix("-rw-------"), listing)
+        XCTAssertFalse(listing.contains("allow"), listing)
+    }
+
+    // spectra-scenario: file-delegation / The result goes to the output file / what the files hold
+    func testWhatTheOutputFileHolds() async throws {
+        let input = try input()
+        for tool in ["local_rewrite", "local_classify"] {
+            _ = await call(
+                tool,
+                (Self.fileTools[tool] ?? [:]).merging(
+                    ["input_path": .string(input), "output_path": .string(path(tool))]) { $1 },
+                client: RecordingClient())
+        }
+        XCTAssertEqual(try String(contentsOfFile: path("local_rewrite"), encoding: .utf8), "SECRET-RESULT alpha\n")
+        let answer = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path("local_classify"))))
+                as? [String: Any])
+        XCTAssertEqual(answer["category"] as? String, "alpha")
+        XCTAssertEqual(answer["matched"] as? Bool, true)
+        XCTAssertEqual(answer["raw_response"] as? String, "SECRET-RESULT alpha")
+    }
+
+    // spectra-scenario: file-delegation / The output path cannot be used / a disk that is full
+    func testHalfAFileIsRemoved() throws {
+        var old = rlimit()
+        XCTAssertEqual(getrlimit(RLIMIT_FSIZE, &old), 0)
+        let handler = signal(SIGXFSZ, SIG_IGN)
+        var small = rlimit(rlim_cur: 4096, rlim_max: old.rlim_max)
+        XCTAssertEqual(setrlimit(RLIMIT_FSIZE, &small), 0)
+        let result = Result { try TextFile.write(String(repeating: "x", count: 100_000), to: path("half.txt")) }
+        setrlimit(RLIMIT_FSIZE, &old)
+        signal(SIGXFSZ, handler)
+        XCTAssertThrowsError(try result.get()) {
+            XCTAssertTrue(describeForDisplay($0).contains("was removed"), describeForDisplay($0))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("half.txt")))
+    }
+
+    // spectra-scenario: file-delegation / A request takes too long / the time limit
+    func testARequestThatTakesTooLongIsReportedAsThat() async throws {
+        let slow = try FakeHTTPServer { _ in
+            Thread.sleep(forTimeInterval: 1.3)
+            return .init(status: 200, body: "{}")
+        }
+        defer { slow.stop() }
+        let client = OmlxClient(
+            baseURL: URL(string: "http://127.0.0.1:\(slow.port)")!, timeout: 1, configuredModel: "m")
+        for arguments: [String: Value] in [
+            ["text": .string("x")],
+            ["input_path": .string(try input()), "output_path": .string(path("late.txt"))],
+        ] {
+            let reply = await call("local_summarize", arguments, client: client)
+            XCTAssertTrue(reply.failed && reply.text.contains("did not answer within 1 seconds"), reply.text)
+            XCTAssertTrue(reply.text.contains("OMLX_TIMEOUT"), reply.text)
+        }
     }
 
     // spectra-scenario: file-delegation / An agent reads the tool list / the tool list

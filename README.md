@@ -77,9 +77,13 @@ to the tools:
 | **Text** | `text`, or `prompt` | the cloud model, then the local model |
 
 With a file, the server reads the text, sends it to oMLX and writes the result to a new file
-that only you can read. The reply holds the two paths, sizes, the time, and whether the
-result was cut off. It holds no text, no category and no quote from an error. **You open the
-result, not the agent.**
+that only you can read. The reply holds the two paths, the size of the input, the time, and
+whether the result was cut off. It holds no text, no category and no quote from an error.
+**You open the result, not the agent.**
+
+The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folders there are
+fine), because programs take settings from such files. `local_classify` writes JSON with the
+category in it; the other tools write the plain result.
 
 What this does not do:
 
@@ -89,7 +93,9 @@ What this does not do:
 - It does not take back a text that is already in the conversation.
 - It is not a way to give the agent less access. The tools read any file that you can read,
   also one that Claude Code is set to refuse. An agent could have a copy written and read
-  that. Allow these tools with this in mind.
+  that. It can also have a new file written, with text that it asked the model for. Allow
+  these tools with this in mind. If you allowed them for good in version 0.3.1 or earlier,
+  look at that again: they could not write files then.
 
 The input has to be plain UTF-8 text of at most 10 MB. The whole text goes to the model in one
 request, so a long one can fail or be cut off.

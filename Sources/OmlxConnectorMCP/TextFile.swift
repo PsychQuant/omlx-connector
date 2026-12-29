@@ -45,6 +45,7 @@ enum TextFile {
         guard var text = String(data: data, encoding: .utf8), !text.contains("\0") else {
             throw fail("not a UTF-8 text file (for a PDF or a Word file, extract the text first)")
         }
+        // Newer versions of Foundation have dropped the mark already.
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw fail("there is no text in the file")
@@ -73,10 +74,32 @@ enum TextFile {
             throw ToolError.invalidParameter(
                 "output_path: no permission to write in \(sanitizeErrorMessage(folder))")
         }
+        guard isForDocuments(folder: folder, name: (path as NSString).lastPathComponent) else {
+            throw ToolError.invalidParameter(
+                "output_path: hidden files and folders and ~/Library are refused, except for cloud "
+                    + "folders in ~/Library: \(sanitizeErrorMessage(path))")
+        }
+    }
+
+    /// Whether a new file there is a document. Programs read their settings, and the system
+    /// what to start, from hidden files and from `~/Library`, and a model wrote the text.
+    private static func isForDocuments(folder: String, name: String) -> Bool {
+        func resolved(_ path: String) -> [Substring]? {
+            guard let real = realpath(path, nil) else { return nil }
+            defer { free(real) }
+            return String(cString: real).lowercased().split(separator: "/")
+        }
+        guard let place = resolved(folder), !name.hasPrefix("."),
+            !place.contains(where: { $0.hasPrefix(".") })
+        else { return false }
+        guard let home = resolved(NSHomeDirectory()), place.starts(with: home + ["library"]) else { return true }
+        let inLibrary = place.dropFirst(home.count + 1).first
+        return inLibrary == "cloudstorage" || inLibrary == "mobile documents"
     }
 
     /// Creates the file, readable for the user only, and never replaces one.
     static func write(_ text: String, to path: String) throws {
+        try checkOutput(path)  // Again: minutes have passed.
         let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else {
             if errno == EEXIST { throw exists(path) }
@@ -85,6 +108,7 @@ enum TextFile {
         }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         do {
+            try removeAccessList(descriptor)
             try handle.write(contentsOf: Data(text.utf8))
             try handle.close()
         } catch {
@@ -92,6 +116,23 @@ enum TextFile {
             unlink(path)  // This call created it, and half a result looks like a whole one.
             throw ToolError.invalidParameter(
                 "output_path: could not be written completely, and was removed: \(sanitizeErrorMessage(path))")
+        }
+    }
+
+    /// A new file takes over the access list of its folder, and an entry there can let others
+    /// read it whatever the mode says.
+    private static func removeAccessList(_ descriptor: Int32) throws {
+        func isEmpty() -> Bool {
+            guard let list = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else { return true }
+            defer { acl_free(UnsafeMutableRawPointer(list)) }
+            var entry: acl_entry_t?
+            return acl_get_entry(list, ACL_FIRST_ENTRY.rawValue, &entry) != 0
+        }
+        guard !isEmpty() else { return }
+        let none = acl_init(1)
+        defer { acl_free(UnsafeMutableRawPointer(none)) }
+        guard acl_set_fd_np(descriptor, none, ACL_TYPE_EXTENDED) == 0, isEmpty() else {
+            throw CocoaError(.fileWriteNoPermission)
         }
     }
 

@@ -182,6 +182,7 @@ enum OmlxError: LocalizedError {
     case invalidConfiguration(String)
     case nonLoopbackRefused(host: String)
     case serverUnreachable(baseURL: String)
+    case timedOut(seconds: Int)
     case redirectRefused(location: String)
     case apiKeyRequired(baseURL: String, onThisMachine: Bool = true)
     case apiKeyRefused(baseURL: String)
@@ -205,6 +206,12 @@ enum OmlxError: LocalizedError {
             return """
                 No oMLX server responding at \(baseURL). Start it with `open -a oMLX` (or \
                 `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL.
+                """
+        case .timedOut(let seconds):
+            return """
+                oMLX did not answer within \(seconds) seconds. The text may be too long for the \
+                model, or this machine is busy. Set OMLX_TIMEOUT to a larger number of seconds, or \
+                use a shorter text.
                 """
         case .redirectRefused(let location):
             return """
@@ -326,6 +333,7 @@ actor OmlxClient: OmlxClienting {
     private let decoder = JSONDecoder()
     private let configuredModel: String?
     private let authToken: String?
+    private let timeout: TimeInterval
 
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
     private var cachedFallbackModel: String?
@@ -339,6 +347,7 @@ actor OmlxClient: OmlxClienting {
         self.baseURL = baseURL
         self.configuredModel = configuredModel
         self.authToken = authToken
+        self.timeout = timeout
 
         // The delegate is what keeps a redirect from carrying the prompt past the gate.
         self.session = URLSession(
@@ -456,7 +465,9 @@ actor OmlxClient: OmlxClienting {
             // URLError's own message does not say so. Translate before it reaches
             // the user, who would otherwise see "Could not connect to the server."
             switch urlError.code {
-            case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .timedOut:
+            case .timedOut:
+                throw OmlxError.timedOut(seconds: Int(timeout))
+            case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
                 throw OmlxError.serverUnreachable(baseURL: baseURL.absoluteString)
             default:
                 throw urlError
