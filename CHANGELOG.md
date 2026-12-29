@@ -14,6 +14,9 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   a text file (`input_path`) and of a new file for the result (`output_path`). The reply then
   holds nothing of the content, so a cloud model that calls the tools does not see it. The new
   file cannot be hidden or in `~/Library`, except in a cloud folder there. (#47)
+- `local_translate` translates a text file page by page and writes an HTML file with the original
+  and the translation side by side. It marks pages that failed or were cut off, and numbers that
+  are missing in the translation. (#48)
 
 ### Changed
 

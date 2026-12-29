@@ -54,5 +54,9 @@ if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
         Data("\(AppVersion.name) \(AppVersion.current) → \(baseURL.absoluteString)\n".utf8))
 }
 
-let server = await OmlxConnectorServer(client: client)
+let server = await OmlxConnectorServer(
+    client: client,
+    translationClient: OmlxClient(
+        baseURL: baseURL, timeout: Translation.timeout(),
+        authToken: authToken))
 try await server.run()

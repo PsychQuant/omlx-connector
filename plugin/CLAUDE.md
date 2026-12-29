@@ -1,8 +1,8 @@
 # omlx-connector
 
 Delegates text work to a model running on this machine via
-[oMLX](https://github.com/jundot/omlx). Five tools: `local_summarize`,
-`local_rewrite`, `local_classify`, `local_complete`, `local_models`.
+[oMLX](https://github.com/jundot/omlx). Six tools: `local_summarize`,
+`local_rewrite`, `local_classify`, `local_complete`, `local_translate`, `local_models`.
 
 For **when** to delegate, see the `local-delegation` skill — it carries the test
 (whose words are these?) and the cost model. This file covers what the skill

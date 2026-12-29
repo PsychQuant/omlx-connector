@@ -13,8 +13,10 @@ To keep a text from the cloud model, do not paste it. Name a file: the tools acc
 `input_path` and `output_path`. This server then reads the file, sends the text to oMLX,
 writes the result to the new file, and answers with the two paths, the size of the input,
 the model, the time, whether the result was cut off, and for `local_classify` whether the
-answer was one of the categories (not which). The reply and the error messages hold nothing of the text. This protects the text as long as
-nothing else shows the two files to the cloud model.
+answer was one of the categories (not which). `local_translate` works by file only, and also
+names the pages that failed, were cut off or have numbers to check. The reply and the error
+messages hold nothing of the text. This protects the text as long as nothing else shows the
+two files to the cloud model.
 
 ## Where your content goes
 

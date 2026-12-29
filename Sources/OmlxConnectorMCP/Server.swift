@@ -31,10 +31,13 @@ final class OmlxConnectorServer {
     private let server: Server
     private let transport: StdioTransport
     private let client: any OmlxClienting
+    private let translationClient: any OmlxClienting
     private let tools: [Tool]
 
-    init(client: any OmlxClienting) async {
+    /// `translationClient` talks to the same server and waits longer.
+    init(client: any OmlxClienting, translationClient: (any OmlxClienting)? = nil) async {
         self.client = client
+        self.translationClient = translationClient ?? client
         self.tools = Self.defineTools()
 
         server = Server(
@@ -231,6 +234,46 @@ final class OmlxConnectorServer {
             ),
 
             Tool(
+                name: "local_translate",
+                description: """
+                    Translate a text file with a model running on this machine, and write an HTML \
+                    file with the original and the translation side by side. Works page by page, \
+                    so it suits long documents, and takes minutes for one. It takes file paths only. \
+                    For a confidential document, read neither file: text that you read has \
+                    already been sent to the model that you run on. The reply holds no content. It \
+                    names the pages that failed, were cut off, or have numbers to check. The user \
+                    opens the result. The text of a PDF has to be extracted to a file first; \
+                    pdftotext keeps the pages.
+                    """,
+                inputSchema: .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "input_path": .object([
+                            "type": .string("string"),
+                            "description": .string(
+                                "Path of a UTF-8 text or Markdown file. Absolute, or starting with ~/.")
+                        ]),
+                        "output_path": .object([
+                            "type": .string("string"),
+                            "description": .string(
+                                "Path of a new file that ends with .html. It must not exist yet.")
+                        ]),
+                        "language": .object([
+                            "type": .string("string"),
+                            "description": .string("Language to translate into, e.g. '繁體中文' or 'English'.")
+                        ]),
+                        "model": .object([
+                            "type": .string("string"),
+                            "description": .string(
+                                "Override the model id. A general model, not one for OCR or speech.")
+                        ])
+                    ]),
+                    "required": .array([.string("input_path"), .string("output_path"), .string("language")])
+                ]),
+                annotations: mayCreateFile
+            ),
+
+            Tool(
                 name: "local_models",
                 description: """
                     List the models available on the local oMLX server, with each one's context \
@@ -283,6 +326,7 @@ final class OmlxConnectorServer {
         case "local_rewrite": return try await handleRewrite(arguments)
         case "local_classify": return try await handleClassify(arguments)
         case "local_complete": return try await handleComplete(arguments)
+        case "local_translate": return try await handleTranslate(arguments)
         case "local_models": return try await handleModels(arguments)
         default: throw ToolError.unknownTool(name)
         }
@@ -509,6 +553,54 @@ final class OmlxConnectorServer {
             return try finish(result, output: result.text, task: "complete", source: source, files: files)
         }
         return try render(result, extra: ["task": "complete"])
+    }
+
+    private func handleTranslate(_ args: [String: Value]) async throws -> String {
+        guard let language = args["language"]?.stringValue, !Translation.isBlank(language) else {
+            throw ToolError.invalidParameter("language is required")
+        }
+        guard let files = try files(in: args) else {
+            throw ToolError.invalidParameter("input_path and output_path are required")
+        }
+        guard files.output.lowercased().hasSuffix(".html") else {
+            throw ToolError.invalidParameter("output_path must end with .html")
+        }
+        let text = try TextFile.read(files.input)
+        let (parts, pages) = Translation.parts(of: text)
+        let start = Date()
+        let outcomes: [Translation.Outcome]
+        let model: String
+        do {
+            (outcomes, model) = try await Translation.run(
+                parts, language: language, model: args["model"]?.stringValue, client: translationClient)
+        } catch {
+            throw withoutServerText(error)
+        }
+        try TextFile.write(
+            Translation.page(
+                title: (files.input as NSString).lastPathComponent, language: language, model: model,
+                parts: parts, outcomes: outcomes, hasPages: pages != nil),
+            to: files.output)
+
+        func labels(where matches: (Translation.Outcome) -> Bool) -> [String] {
+            zip(parts, outcomes).filter { matches($0.1) }.map(\.0.label)
+        }
+        return try formatJSON([
+            "task": "translate",
+            "input_path": files.input,
+            "output_path": files.output,
+            "input_characters": text.count,
+            "pages": pages.map { $0 as Any } ?? NSNull(),
+            "parts": parts.count,
+            "failed": labels { if case .failed = $0 { return true } else { return false } },
+            "cut_off": labels { if case .translated(_, cutOff: true, _) = $0 { return true } else { return false } },
+            "check_numbers": labels {
+                if case .translated(_, _, let missing) = $0 { return !missing.isEmpty } else { return false }
+            },
+            "model": model,
+            "elapsed_seconds": (Date().timeIntervalSince(start) * 10).rounded() / 10,
+            "note": "If the content is confidential, read neither file. Tell the user where the result is, and which pages failed, were cut off or have numbers to check."
+        ])
     }
 
     private func handleModels(_ args: [String: Value]) async throws -> String {

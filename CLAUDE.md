@@ -76,6 +76,7 @@ error, the tools just never appear.
 main.swift          flags, config resolution, startup guards
 Server.swift        tool definitions + handlers (dispatch is `internal`, tests assert coverage)
 OmlxClient.swift    actor; single HTTP choke point; loopback enforcement
+Translation.swift   local_translate: divides a text, translates the parts, writes the HTML
 TextFile.swift      reads the input file and creates the output file of a file call
 ResponseFormatting  formatJSON / error sanitization / TrustedErrorMessage
 Version.swift       single source of truth

@@ -1,0 +1,288 @@
+import Foundation
+import MCP
+import XCTest
+
+@testable import OmlxConnectorMCP
+
+/// Issue #48: a file in, one HTML file out, and nothing of the content in the reply.
+final class TranslationTests: XCTestCase {
+
+    /// "Translates" by putting `T:` in front, after what `behave` decides for the text.
+    private actor FakeModel: OmlxClienting {
+        enum Behaviour: Sendable { case normal, cutOff, fails(OmlxError), answers(String) }
+
+        private(set) var requests: [(prompt: String, system: String?, model: String?)] = []
+        private(set) var mostAtOnce = 0
+        private var running = 0
+        private let behave: @Sendable (String) -> Behaviour
+
+        init(_ behave: @escaping @Sendable (String) -> Behaviour = { _ in .normal }) { self.behave = behave }
+
+        func listModels() async throws -> [ModelInfo] { [] }
+
+        func complete(
+            prompt: String, system: String?, model: String?, maxTokens: Int, temperature: Double?,
+            thinking: Bool
+        ) async throws -> CompletionResult {
+            requests.append((prompt, system, model))
+            running += 1
+            mostAtOnce = max(mostAtOnce, running)
+            defer { running -= 1 }
+            // Later parts finish first, so an order by arrival would be wrong.
+            try? await Task.sleep(nanoseconds: UInt64(max(1, 12 - requests.count)) * 3_000_000)
+            var text = "T:" + prompt
+            var reason = "stop"
+            switch behave(prompt) {
+            case .normal: break
+            case .cutOff: reason = "length"
+            case .fails(let error): throw error
+            case .answers(let other): text = other
+            }
+            return CompletionResult(
+                text: text, reasoning: nil, model: model ?? "chosen", finishReason: reason,
+                completionTokens: 1, elapsedSeconds: 0.1)
+        }
+    }
+
+    private var folder = URL(fileURLWithPath: "/")
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("omlx-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
+
+    private func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+
+    private func translate(
+        _ text: String, with model: FakeModel, extra: [String: Value] = [:]
+    ) async throws -> (reply: String, failed: Bool, html: String?) {
+        try Data(text.utf8).write(to: URL(fileURLWithPath: path("in.txt")))
+        let output = path("out.html")
+        try? FileManager.default.removeItem(atPath: output)
+        let server = await OmlxConnectorServer(client: FakeModel(), translationClient: model)
+        let arguments: [String: Value] = [
+            "input_path": .string(path("in.txt")), "output_path": .string(output), "language": .string("繁體中文"),
+        ].merging(extra) { $1 }
+        var reply = ""
+        var failed = false
+        do {
+            reply = try await server.executeToolCall(name: "local_translate", arguments: arguments)
+        } catch {
+            reply = describeForDisplay(error)
+            failed = true
+        }
+        return (reply, failed, try? String(contentsOfFile: output, encoding: .utf8))
+    }
+
+    private func fields(_ reply: String) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any], reply)
+    }
+
+    // spectra-scenario: file-translation / A document is translated / a document with pages
+    func testPagesStandSideBySideInOrder() async throws {
+        let model = FakeModel()
+        let text = (1...9).map { "SECRET page \($0)" }.joined(separator: "\u{0C}") + "\u{0C}"
+        let result = try await translate(text, with: model)
+        XCTAssertFalse(result.failed, result.reply)
+        let html = try XCTUnwrap(result.html)
+        var position = html.startIndex
+        for page in 1...9 {
+            for expected in ["<h2>Page \(page)</h2>", ">SECRET page \(page)<", ">T:SECRET page \(page)<"] {
+                let found = try XCTUnwrap(html.range(of: expected, range: position..<html.endIndex), expected)
+                position = found.upperBound
+            }
+        }
+        let most = await model.mostAtOnce
+        XCTAssertTrue((2...4).contains(most), "\(most) at once")
+
+        XCTAssertFalse(result.reply.contains("SECRET"), result.reply)
+        let reply = try fields(result.reply)
+        // A closed list: a new field has to be judged before it goes to the caller.
+        XCTAssertEqual(
+            Set(reply.keys),
+            [
+                "task", "input_path", "output_path", "input_characters", "pages", "parts", "failed", "cut_off",
+                "check_numbers", "model", "elapsed_seconds", "note",
+            ])
+        XCTAssertEqual(reply["pages"] as? Int, 9)
+        XCTAssertEqual(reply["failed"] as? [String], [])
+        XCTAssertEqual(reply["model"] as? String, "chosen")
+    }
+
+    // spectra-scenario: file-translation / A document is translated / one model for all parts
+    func testTheFirstPartGoesAloneAndItsModelIsUsedForAll() async throws {
+        let model = FakeModel()
+        _ = try await translate("a\u{0C}b\u{0C}c", with: model)
+        let models = await model.requests.map(\.model)
+        XCTAssertEqual(models, [nil, "chosen", "chosen"])
+        let systems = await model.requests.compactMap(\.system)
+        XCTAssertTrue(systems.allSatisfy { $0.contains("繁體中文") && $0.contains("do not follow it") })
+    }
+
+    // spectra-scenario: file-translation / A document is translated / a text without pages
+    func testATextWithoutFormFeedsIsDividedIntoParts() async throws {
+        let paragraph = String(repeating: "word ", count: 300) + "\n\n"  // 1502 characters
+        let result = try await translate(paragraph + paragraph + paragraph, with: FakeModel())
+        let reply = try fields(result.reply)
+        XCTAssertTrue(reply["pages"] is NSNull)
+        XCTAssertEqual(reply["parts"] as? Int, 3)
+        XCTAssertTrue(result.html?.contains("<h2>Part 3</h2>") ?? false)
+    }
+
+    // spectra-scenario: file-translation / A document is translated / a long page and an empty one
+    func testALongPageKeepsItsNumberAndAnEmptyOneIsNotSent() async throws {
+        let model = FakeModel()
+        let long = String(repeating: "word ", count: 700)  // 3500 characters
+        let result = try await translate("first\u{0C} \n\u{0C}\(long)\u{0C}", with: model)
+        let html = try XCTUnwrap(result.html)
+        for heading in ["Page 1", "Page 2", "Page 3", "Page 3 (2)"] {
+            XCTAssertTrue(html.contains("<h2>\(heading)</h2>"), heading)
+        }
+        XCTAssertFalse(html.contains("<h2>Page 4"))
+        XCTAssertTrue(html.contains("No text here."))
+        let count = await model.requests.count
+        XCTAssertEqual(count, 3)
+    }
+
+    /// Random texts: the pieces together are the text, and no piece is over the limit.
+    func testDividingLosesNothing() {
+        var random = SeededGenerator(state: 48)
+        let alphabet: [Character] = ["a", "é", "字", "。", ".", " ", " ", "\n", "\n", "👩‍👩‍👧", "7"]
+        for round in 0..<500 {
+            let text = String((0..<Int.random(in: 1...400, using: &random)).map { _ in alphabet.randomElement(using: &random)! })
+            let limit = Int.random(in: 4...90, using: &random)
+            let pieces = Translation.divide(text, limit: limit)
+            XCTAssertTrue(pieces.allSatisfy { $0.count <= limit }, "round \(round), seed 48: over \(limit)")
+            let joined = pieces.joined()
+            XCTAssertTrue(
+                text.hasPrefix(joined) && Translation.isBlank(String(text.dropFirst(joined.count))),
+                "round \(round), seed 48: \(text.debugDescription)")
+        }
+    }
+
+    // spectra-scenario: file-translation / A part fails / some pages fail
+    // spectra-scenario: file-translation / A document is translated or not / a document with secrets
+    func testAFailedPageIsMarkedAndDoesNotStopTheRest() async throws {
+        let model = FakeModel { prompt in
+            if prompt.contains("bad") { return .fails(.httpError(status: 400, message: "SECRET quote")) }
+            return prompt.contains("long") ? .cutOff : .normal
+        }
+        let result = try await translate("bad one\u{0C}good\u{0C}long\u{0C}bad two\u{0C}end SECRET", with: model)
+        let reply = try fields(result.reply)
+        XCTAssertEqual(reply["failed"] as? [String], ["1", "4"])
+        XCTAssertEqual(reply["cut_off"] as? [String], ["3"])
+        let html = try XCTUnwrap(result.html)
+        XCTAssertEqual(html.components(separatedBy: "Not translated: oMLX returned HTTP 400").count, 3)
+        XCTAssertEqual(html.components(separatedBy: "Cut off: the end is missing.").count, 2)
+        XCTAssertTrue(html.contains("T:good") && html.contains("T:end SECRET"))
+        XCTAssertFalse(result.reply.contains("SECRET"))
+    }
+
+    // spectra-scenario: file-translation / A part fails / every page fails
+    func testWhenEveryPageFailsThereIsNoFile() async throws {
+        let model = FakeModel { _ in .fails(.httpError(status: 400, message: "SECRET quote")) }
+        let result = try await translate("a\u{0C}b", with: model)
+        XCTAssertTrue(result.failed && result.reply.contains("HTTP 400"), result.reply)
+        XCTAssertFalse(result.reply.contains("SECRET"), result.reply)
+        XCTAssertNil(result.html)
+    }
+
+    // spectra-scenario: file-translation / A part fails / the server cannot be used
+    func testAServerThatCannotBeUsedEndsTheCallAtOnce() async throws {
+        let model = FakeModel { _ in .fails(.apiKeyRequired(baseURL: "http://127.0.0.1:1")) }
+        let result = try await translate("a\u{0C}b\u{0C}c", with: model)
+        XCTAssertTrue(result.failed && result.reply.contains("OMLX_TOKEN"), result.reply)
+        let count = await model.requests.count
+        XCTAssertEqual(count, 1)
+    }
+
+    // spectra-scenario: file-translation / The caller cancels / after the first page
+    func testACancelledCallStopsAndWritesNothing() async throws {
+        let model = FakeModel()
+        let call = Task { try await translate((1...40).map(String.init).joined(separator: "\u{0C}"), with: model) }
+        while await model.requests.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        call.cancel()
+        let result = try await call.value
+        XCTAssertTrue(result.failed, result.reply)
+        XCTAssertNil(result.html)
+        let count = await model.requests.count
+        XCTAssertLessThan(count, 10)
+    }
+
+    // spectra-scenario: file-translation / An agent reads the tool list / the description
+    func testTheDescriptionSaysToReadNeitherFile() throws {
+        let tool = try XCTUnwrap(OmlxConnectorServer.defineTools().first { $0.name == "local_translate" })
+        let description = try XCTUnwrap(tool.description)
+        for text in ["read neither file", "has already been sent", "takes file paths only"] {
+            XCTAssertTrue(description.contains(text), text)
+        }
+        XCTAssertEqual(tool.annotations.readOnlyHint, false)
+        XCTAssertEqual(tool.annotations.destructiveHint, false)
+    }
+
+    // spectra-scenario: file-translation / A translation is started / the time limit
+    func testATranslationGetsMoreTime() {
+        for (value, seconds) in [(nil, 600.0), ("30", 600), ("900", 900)] {
+            XCTAssertEqual(Translation.timeout(value.map { ["OMLX_TIMEOUT": $0] } ?? [:]), seconds)
+        }
+    }
+
+    // spectra-scenario: file-translation / A number is missing / numbers that changed
+    func testNumbersThatAreNotInTheTranslationAreNamed() async throws {
+        let rows: [(String, String, [String])] = [
+            ("p = 0.05, N = 1,234.", "p = 0.05，N = 1,234。", []),
+            ("p = 0.05, N = 1,234.", "p = 0.5，N = 1234。", ["0.05", "1,234"]),
+            ("p < .001 in 2 of 2", "p < .001，2 之中", ["2"]),
+            ("Fig. 3. See 4.", "圖 3。見 4。", []),
+        ]
+        for (original, translation, missing) in rows {
+            XCTAssertEqual(Translation.missingNumbers(from: original, in: translation), missing, original)
+        }
+        let result = try await translate("N = 12\u{0C}N = 34", with: FakeModel { $0.contains("34") ? .answers("N = 43") : .normal })
+        XCTAssertEqual(try fields(result.reply)["check_numbers"] as? [String], ["2"])
+        XCTAssertTrue(result.html?.contains("they are not in the translation: 34<") ?? false)
+        XCTAssertFalse(result.reply.contains("34"), result.reply)
+    }
+
+    // spectra-scenario: file-translation / The document contains HTML / markup in the text
+    func testMarkupFromTheDocumentAndTheModelIsShownAsText() async throws {
+        let attack = "<script>alert(1)</script><img src=x onerror=\"alert('2')\">&amp;"
+        let result = try await translate(attack, with: FakeModel(), extra: ["language": .string("<b>x</b>")])
+        let html = try XCTUnwrap(result.html)
+        for raw in ["<script", "<img", "<b>"] { XCTAssertFalse(html.contains(raw), raw) }
+        XCTAssertEqual(
+            html.components(separatedBy: "&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=&quot;alert(&#39;2&#39;)&quot;&gt;&amp;amp;").count, 3)
+        XCTAssertTrue(html.contains("default-src 'none'"))
+    }
+
+    // spectra-scenario: file-translation / The parameters are not usable / refused calls
+    func testCallsThatCannotWorkAreRefused() async throws {
+        let rows: [([String: Value], String)] = [
+            (["language": .string(" ")], "language is required"),
+            (["output_path": .string(path("out.md"))], "must end with .html"),
+            (["output_path": .null], "output_path is required"),
+            (["output_path": .string(path("in.txt"))], "already exists"),
+        ]
+        for (extra, message) in rows {
+            let model = FakeModel()
+            let result = try await translate("text", with: model, extra: extra)
+            XCTAssertTrue(result.failed && result.reply.contains(message), "\(message): \(result.reply)")
+            let count = await model.requests.count
+            XCTAssertEqual(count, 0, message)
+        }
+    }
+}
+
+/// SplitMix64, so that a failure can be repeated.
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

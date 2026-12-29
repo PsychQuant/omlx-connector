@@ -100,7 +100,7 @@ What this does not do:
   look at that again: they could not write files then.
 
 The input has to be plain UTF-8 text of at most 10 MB. The whole text goes to the model in one
-request, so a long one can fail or be cut off.
+request, so a long one can fail or be cut off. `local_translate` is the exception: it divides the text.
 
 ## The loopback guarantee
 
@@ -233,10 +233,29 @@ smaller ones outright, which rules out some otherwise capable models (`Qwen3-32B
 | `local_rewrite` | Rewrite per an instruction — ASR cleanup, tone, formatting |
 | `local_classify` | Assign text to one of a set of categories |
 | `local_complete` | Arbitrary prompt; the escape hatch |
+| `local_translate` | Translate a text file, page by page, into an HTML file with both languages side by side |
 | `local_models` | List available models, context windows, and what is loaded |
 
 The first four take the text itself, or `input_path` and `output_path`: see
-[What stays on your machine](#what-stays-on-your-machine).
+[What stays on your machine](#what-stays-on-your-machine). `local_translate` takes paths only.
+
+### Translating a document
+
+`local_translate` takes a UTF-8 text or Markdown file, a new `.html` file and a language. For a
+PDF with a text layer, extract the text first; `pdftotext` (from Poppler) keeps the pages:
+
+```bash
+pdftotext -layout paper.pdf paper.txt
+```
+
+Then ask Claude to translate `paper.txt` into `paper.zh.html`, by path. The HTML file shows the
+original on the left and the translation on the right, page by page. It marks pages that
+failed, that were cut off, and numbers of the original that the translation does not have.
+Nobody has checked the translation: that is why the original is next to it.
+
+It sends four pages at a time and allows each 10 minutes, or `OMLX_TIMEOUT` if that is
+longer. The file is written at the end: when the call is cancelled, there is none. Set `OMLX_MODEL`, or name a model: without either, the first loaded model is used, and
+that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
 
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
 test for deciding *when* work belongs on a local model rather than leaving it to

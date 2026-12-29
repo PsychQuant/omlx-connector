@@ -66,6 +66,10 @@
       "description": "Send an arbitrary prompt to a local model; reasoning optional"
     },
     {
+      "name": "local_translate",
+      "description": "Translate a text file on a local model into an HTML file with both languages side by side"
+    },
+    {
       "name": "local_models",
       "description": "List available local models, their context windows, and which are loaded"
     }
