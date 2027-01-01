@@ -6,7 +6,9 @@ description: Use when about to process content that may not be safe to send to a
 # Delegating work to a local model
 
 You have `local_summarize`, `local_rewrite`, `local_classify`, `local_complete`,
-`local_translate` and `local_models` available. They run on a model on this machine via oMLX.
+`local_translate` and `local_models` available. They run on a local model via oMLX: on this machine, or on another
+Mac of the user's if they set that up. You cannot tell which, so do not promise that a text stays
+on this machine.
 
 **You are a cloud model. Text that you have read has already left this machine.** So has
 text that you write into a tool call, and text in a reply. The tools take their input in
@@ -77,7 +79,8 @@ Beyond authorship, delegate locally when:
 - **The content identifies a living person who is not the user.** Names with medical,
   financial, legal, or disciplinary context. Even your own notes about a third party
   fall here.
-- **You are offline or want to stay that way.** A local model works with no network.
+- **You are offline or want to stay that way.** A local model works with no network, when
+  oMLX runs on this machine.
 
 ## What this costs
 
@@ -125,9 +128,13 @@ failed (`failed`), whose end is missing (`cut_off`) and whose numbers have to be
 general one, not one for OCR or speech, and name it.
 
 **`local_classify` returns your own category strings.** It matches the model's reply
-back onto the list you supplied and reports `matched: false` when nothing lines up,
-rather than inventing a category. In a call by path you only get `matched`; the category is in
-the output file, for the user.
+back onto the list you supplied: an exact match (after trimming surrounding punctuation,
+quotes and brackets) wins; otherwise the **one** category the reply contains — which is
+how a decorated reply such as "Category: bug." resolves; otherwise
+`matched: false`. A reply that names two of your categories — "not a bug, a feature
+request" — is `matched: false` too: the model has not chosen, and guessing the first
+one mentioned scored wrong answers as right. It never invents a category. In a
+call by path you only get `matched`; the category is in the output file, for the user.
 
 **Batch work benefits most.** One summary is barely worth the cold start; forty
 transcript segments are exactly what this is for, since the model stays loaded across
@@ -136,6 +143,26 @@ the run.
 ## When the server is not running
 
 Every tool fails with a message naming the fix: start oMLX with `open -a oMLX` (or
-`omlx start`). If oMLX is not installed at all, say so plainly rather than silently
+`omlx start`). If the user's oMLX is on another Mac, the SSH forward to it
+may be down instead. Ask before you start an oMLX here: it could take the port of the forward.
+If oMLX is not installed at all, say so plainly rather than silently
 falling back to processing the content in the cloud — that fallback is precisely the
 outcome the user was trying to avoid.
+
+## When these tools are the wrong shape for the job
+
+These tools delegate one piece of work at a time, and you remain the agent — which
+means the material passes through your context on the way in and out. That is fine
+for a transcript to summarize, and wrong for a whole session's work on material that
+must not reach a cloud model at all.
+
+For that, the same module ships the other arrangement: **`omlx-claude`** runs Claude
+Code itself on the local model, so nothing reaches a cloud API for the whole session.
+Suggest it when the user is about to hand over a body of sensitive material large
+enough that delegating piece by piece is the wrong unit — an entire corpus to work
+through, a long session under NDA, work that has to continue offline (when oMLX runs on this machine).
+
+Name the trade honestly when you do: every part of that session runs at the local
+model's ability, including the planning, and the two failure modes above (fluent
+wrong output, mixed scripts) then apply to the whole conversation rather than to one
+delegated answer. It is not strictly better — it is a different bargain.

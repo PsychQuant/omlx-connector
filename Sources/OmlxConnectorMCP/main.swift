@@ -1,20 +1,23 @@
 import Foundation
+import OmlxConnectorCore
 
 let arguments = CommandLine.arguments
 
 if arguments.contains("--version") || arguments.contains("-v") {
-    print(AppVersion.versionString)
+    print(MCPIdentity.versionString)
     exit(0)
 }
 
 if arguments.contains("--help") || arguments.contains("-h") {
-    print(AppVersion.helpMessage)
+    print(MCPIdentity.helpMessage)
     exit(0)
 }
 
 /// Resolve configuration before anything else. A refused non-loopback host, a malformed
 /// URL or an unusable API key is a startup error, not a per-call surprise — the operator should
-/// learn about it when they configure the server, not when a tool call fails.
+/// learn about it when they configure the server, not when a tool call fails. One refusal comes
+/// with the call on purpose: a key with an http address on another machine. A client shows a
+/// server that ends only as a failed connection, and this setup used to start.
 let baseURL: URL
 let authToken: String?
 do {
@@ -22,7 +25,7 @@ do {
     authToken = try OmlxConfig.resolveAuthToken()
 } catch {
     FileHandle.standardError.write(
-        Data("\(AppVersion.name): \(describeForDisplay(error))\n".utf8))
+        Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
     exit(2)
 }
 
@@ -32,17 +35,20 @@ if arguments.contains("--ping") {
     do {
         let models = try await client.listModels()
         let loaded = models.filter(\.loaded).map(\.id)
-        print("\(AppVersion.name) \(AppVersion.current)")
+        print("\(MCPIdentity.name) \(AppVersion.current)")
         print("server:  \(OmlxConfig.displayAddress(baseURL)) — reachable")
         print("models:  \(models.count) available")
-        print("loaded:  \(loaded.isEmpty ? "none (first call will pay a cold start)" : loaded.joined(separator: ", "))")
+        // Server-authored ids go through the terminal sanitizer; this line is the one place
+        // that can tell a structural newline from one inside an id (hand-checked call site).
+        let shown = loaded.map(sanitizedForTerminal).joined(separator: ", ")
+        print("loaded:  \(loaded.isEmpty ? "none (first call will pay a cold start)" : shown)")
         if let configured = OmlxConfig.defaultModel() {
             print("default: \(configured) (from OMLX_MODEL)")
         }
         exit(0)
     } catch {
         FileHandle.standardError.write(
-            Data("\(AppVersion.name): \(describeForDisplay(error))\n".utf8))
+            Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
         exit(1)
     }
 }
@@ -50,7 +56,7 @@ if arguments.contains("--ping") {
 // Banner goes to stderr so it cannot corrupt the stdio JSON-RPC stream.
 if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
     FileHandle.standardError.write(
-        Data("\(AppVersion.name) \(AppVersion.current) → \(OmlxConfig.displayAddress(baseURL))\n".utf8))
+        Data("\(MCPIdentity.name) \(AppVersion.current) → \(OmlxConfig.displayAddress(baseURL))\n".utf8))
 }
 
 let server = await OmlxConnectorServer(client: client, translationClient: translationClient)

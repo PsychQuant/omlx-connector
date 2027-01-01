@@ -1,0 +1,275 @@
+import XCTest
+
+@testable import OmlxClaude
+
+/// Round 7 A4: the launcher resolved its address one way and `omlx launch` another.
+///
+/// oMLX 0.7.0 (`cli.py` launch_command, `settings.py` GlobalSettings.load) reads
+/// `--host`/`--port`, then `OMLX_HOST`/`OMLX_PORT`, then `server.host`/`server.port` in its
+/// settings.json, then 127.0.0.1:8000 — and connects to the first entry of a comma list, with a
+/// wildcard bind mapped to 127.0.0.1. It never reads `OMLX_URL`. The launcher read `OMLX_URL`
+/// and nothing else, so with `OMLX_PORT=8100` it checked :8000 and asserted :8000 into
+/// ANTHROPIC_BASE_URL while oMLX served :8100. These tests use oMLX's own rules as the oracle.
+final class ProbeTargetParityTests: XCTestCase {
+
+    private func resolve(
+        _ args: [String], _ env: [String: String] = [:],
+        file: ProbeTarget.OmlxServerFile = .absent
+    ) -> Result<URL, LaunchError> {
+        ProbeTarget.resolveChecked(arguments: args, environment: env, serverFile: { file })
+    }
+
+    private func url(
+        _ args: [String], _ env: [String: String] = [:], file: ProbeTarget.OmlxServerFile = .absent
+    ) -> String? {
+        try? resolve(args, env, file: file).get().absoluteString
+    }
+
+    // MARK: precedence
+
+    func testEnvironmentIsReadLikeOmlx() {
+        XCTAssertEqual(url([], ["OMLX_PORT": "8100"]), "http://127.0.0.1:8100")
+        XCTAssertEqual(url([], ["OMLX_HOST": "::1"]), "http://[::1]:8000")
+    }
+
+    func testSettingsFileIsReadLikeOmlx() {
+        XCTAssertEqual(url([], file: .values(host: "127.0.0.1", port: 8123)), "http://127.0.0.1:8123")
+    }
+
+    func testPrecedenceFlagThenOmlxUrlThenEnvironmentThenFile() {
+        let file = ProbeTarget.OmlxServerFile.values(host: nil, port: 8123)
+        XCTAssertEqual(url([], ["OMLX_PORT": "8100"], file: file), "http://127.0.0.1:8100")
+        XCTAssertEqual(url(["--port", "8001"], ["OMLX_PORT": "8100"], file: file), "http://127.0.0.1:8001")
+        XCTAssertEqual(url([], ["OMLX_URL": "http://127.0.0.1:8200", "OMLX_PORT": "8100"], file: file),
+                       "http://127.0.0.1:8200")
+    }
+
+    func testEmptyValuesFallThroughLikePythonsOr() {
+        // `args.host or settings.server.host`: an empty --host is no --host.
+        XCTAssertEqual(url(["--host=", "--port", "8001"], ["OMLX_HOST": "::1"]), "http://[::1]:8001")
+        XCTAssertEqual(url([], ["OMLX_HOST": "", "OMLX_PORT": ""]), "http://127.0.0.1:8000")
+        XCTAssertEqual(url(["--host", "10.0.0.5", "--host", ""]), "http://127.0.0.1:8000",
+                       "argparse keeps the last occurrence, empty or not")
+    }
+
+    // MARK: what oMLX connects to
+
+    func testWildcardBindConnectsToLoopback() {
+        for host in ["0.0.0.0", "::", ""] {
+            XCTAssertEqual(url([], file: .values(host: host, port: nil)), "http://127.0.0.1:8000", host)
+        }
+    }
+
+    func testCommaListConnectsToItsFirstEntry() {
+        XCTAssertEqual(url(["--host", "127.0.0.1,10.0.0.5"]), "http://127.0.0.1:8000")
+        XCTAssertEqual(url([], file: .values(host: " , ::1, 10.0.0.5", port: nil)), "http://[::1]:8000")
+        guard case .failure = resolve(["--host", "10.0.0.5,127.0.0.1"]) else {
+            return XCTFail("the first entry is the one connected to, and it is remote")
+        }
+    }
+
+    func testTLSMakesOmlxConnectToLoopbackWhateverTheHostIs() {
+        // oMLX 0.8 (`cli.py` _connect_host): with its HTTPS listener on, `launch` uses the plain
+        // listener on 127.0.0.1 and ignores the host, a --host flag included.
+        let tls = ProbeTarget.OmlxServerFile.values(host: "10.0.0.5", port: 8123, tls: true)
+        XCTAssertEqual(url([], file: tls), "http://127.0.0.1:8123")
+        XCTAssertEqual(url(["--host", "10.0.0.5", "--port", "8001"], file: tls), "http://127.0.0.1:8001")
+        guard case .failure = resolve(["--host", "10.0.0.5", "--port", "8001"]) else {
+            return XCTFail("without TLS the same host is remote")
+        }
+    }
+
+    func testAnUnreadableFileMattersWheneverTLSCouldChangeTheHost() {
+        let bad = ProbeTarget.OmlxServerFile.uncheckable(path: "/b/settings.json", reason: "x")
+        guard case .failure = resolve(["--host", "::1", "--port", "8001"], file: bad) else {
+            return XCTFail("the file may turn TLS on, and then oMLX connects to 127.0.0.1")
+        }
+    }
+
+    // MARK: inputs this command reads differently from Python
+
+    func testOmlxPortThatPythonMightReadDifferentlyRefuses() {
+        // Python's int() accepts "8_100", " 8100 " and non-ASCII digits; refusing is the safe
+        // side of not knowing which port oMLX will use.
+        for raw in ["8_100", "abc", "٨١٠٠", "70000", "0"] {
+            guard case .failure = resolve([], ["OMLX_PORT": raw]) else {
+                return XCTFail("OMLX_PORT=\(raw) must not be guessed at")
+            }
+        }
+        XCTAssertEqual(url([], ["OMLX_PORT": " 8100 "]), "http://127.0.0.1:8100")
+    }
+
+    func testUncheckableSettingsFileRefusesOnlyWhenItDecidesSomething() {
+        let bad = ProbeTarget.OmlxServerFile.uncheckable(path: "/b/settings.json", reason: "x")
+        guard case .failure(let error) = resolve([], file: bad) else {
+            return XCTFail("a file that decides the address but cannot be read may hold any address")
+        }
+        XCTAssertTrue((error.errorDescription ?? "").contains("/b/settings.json"))
+        XCTAssertEqual(url(["--host", "127.0.0.1", "--port", "8001"], file: bad), "http://127.0.0.1:8001",
+                       "flags that settle both host and port leave the file nothing to decide")
+    }
+
+    func testFileIsNotReadWhenFlagsSettleEverything() throws {
+        let result = ProbeTarget.resolveChecked(
+            arguments: ["--host", "127.0.0.1", "--port", "8001"], environment: [:],
+            serverFile: { XCTFail("should not be consulted"); return .absent })
+        XCTAssertEqual(try result.get().absoluteString, "http://127.0.0.1:8001")
+    }
+
+    // MARK: OMLX_URL, which oMLX never reads
+
+    func testAnEmptyOMLXURLIsNoValue() {
+        XCTAssertEqual(url([], ["OMLX_URL": "", "OMLX_PORT": "8100"]), "http://127.0.0.1:8100")
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: [], environment: ["OMLX_URL": ""]), [])
+    }
+
+    func testUnclearSpellingsInOMLXURLAreRefused() {
+        for host in ["127%2E0%2E0%2E1", "[127.0.0.1]"] {
+            guard case .failure(.ambiguousAddress) = resolve([], ["OMLX_URL": "http://\(host):8000"]) else {
+                XCTFail("\(host) must be refused, as in the MCP server (#35)"); continue
+            }
+        }
+        XCTAssertEqual(url([], ["OMLX_URL": "http://[::1]:8000"]), "http://[::1]:8000")
+        guard case .failure = resolve(["--host", "[127.0.0.1]"], [:]) else { return XCTFail("nor by --host") }
+        XCTAssertEqual(url(["--host", "[::1]"], [:]), "http://[::1]:8000")
+    }
+
+    func testFilesAndFoldersThatPythonReadsDifferentlyAreNotJudged() {
+        for text in [#"{"server":{"port":9,}}"#, #"{"server":{"port":9},"x":[1, ]}"#, "\u{FEFF}{}"] {
+            guard case .uncheckable = ProbeTarget.parseOmlxServerFile(text, path: "s") else {
+                XCTFail("Python refuses \(text)"); continue
+            }
+        }
+        XCTAssertEqual(ProbeTarget.parseOmlxServerFile(#"{"x":"a,}\"b,]","server":{"port":9}}"#, path: "s"),
+                       .values(host: nil, port: 9))
+    }
+
+    func testReadingFromDiskLosesNoneOfThat() throws {
+        // `String(data:encoding:)` takes the byte order mark off, so the check never saw one.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try (Data([0xEF, 0xBB, 0xBF]) + Data(#"{"server":{"port":9}}"#.utf8))
+            .write(to: home.appendingPathComponent("settings.json"))
+        for folder in [home.path, "~root/x"] {
+            guard case .uncheckable = ProbeTarget.readOmlxServerFile(
+                environment: ["OMLX_BASE_PATH": folder, "HOME": home.path])
+            else { XCTFail("\(folder) must not be judged"); continue }
+        }
+    }
+
+    func testOmlxUrlIsTranslatedIntoFlagsOmlxLaunchWillRead() {
+        let env = ["OMLX_URL": "http://127.0.0.1:8200"]
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: [], environment: env),
+                       ["--host", "127.0.0.1", "--port", "8200"])
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: ["--port", "9000"], environment: env),
+                       ["--host", "127.0.0.1"], "a flag the operator gave is theirs to keep")
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: [], environment: [:]), [])
+    }
+
+    func testTranslatedFlagsGoBeforeTheSeparatorAndAfterTheOperatorsOwn() {
+        // Before `--` or oMLX hands them to Claude Code; after the operator's tokens because
+        // argparse keeps the last occurrence, and an empty `--host ""` of theirs must not win
+        // over the address this command checked.
+        XCTAssertEqual(ProbeTarget.launchArguments(forwarded: ["--model", "m", "--", "-p", "hi"],
+                                                   extra: ["--host", "h"]),
+                       ["--model", "m", "--host", "h", "--", "-p", "hi"])
+        XCTAssertEqual(ProbeTarget.launchArguments(forwarded: ["--model", "m"], extra: ["--port", "1"]),
+                       ["--model", "m", "--port", "1"])
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: ["--host", ""],
+                                                       environment: ["OMLX_URL": "http://127.0.0.1:8200"]),
+                       ["--host", "127.0.0.1", "--port", "8200"])
+    }
+
+    func testOmlxUrlWithoutAPortMeansPortEighty() {
+        XCTAssertEqual(url([], ["OMLX_URL": "http://127.0.0.1"]), "http://127.0.0.1:80")
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: [], environment: ["OMLX_URL": "http://127.0.0.1/"]),
+                       ["--host", "127.0.0.1", "--port", "80"])
+    }
+
+    func testOmlxUrlThatOmlxLaunchCannotHonourIsRefused() {
+        // `omlx launch` builds http://host:port and nothing else, so a scheme, path, query or
+        // credential in OMLX_URL would be checked here and dropped there.
+        for raw in ["https://127.0.0.1:8443", "http://127.0.0.1:8000/api", "http://127.0.0.1:8000?x=1",
+                    "http://u:p@127.0.0.1:8000", "not a url", "server.example:8443"] {
+            guard case .failure = resolve([], ["OMLX_URL": raw]) else {
+                return XCTFail("\(raw) cannot be passed to omlx launch")
+            }
+        }
+    }
+}
+
+/// Reading oMLX's settings.json the way Python's `json.load` and `ServerSettings.from_dict` do,
+/// and saying so when this command cannot.
+final class OmlxServerFileTests: XCTestCase {
+
+    private func parse(_ text: String) -> ProbeTarget.OmlxServerFile {
+        ProbeTarget.parseOmlxServerFile(text, path: "/s.json")
+    }
+
+    func testReadsHostPortAndTheBindAddressAlias() {
+        XCTAssertEqual(parse(#"{"server":{"host":"127.0.0.1","port":8123}}"#), .values(host: "127.0.0.1", port: 8123))
+        XCTAssertEqual(parse(#"{"server":{"bind_address":"0.0.0.0"}}"#), .values(host: "0.0.0.0", port: nil))
+        XCTAssertEqual(parse(#"{"server":{"host":"::1","bind_address":"0.0.0.0"}}"#), .values(host: "::1", port: nil),
+                       "host wins over bind_address")
+        XCTAssertEqual(parse(#"{"server":{"host":["127.0.0.1","10.0.0.5"]}}"#),
+                       .values(host: "127.0.0.1, 10.0.0.5", port: nil), "a list is joined with \", \"")
+        XCTAssertEqual(parse(#"{"server":{"port":"8123"}}"#), .values(host: nil, port: 8123),
+                       "Python formats a string port into the URL as is")
+        XCTAssertEqual(parse(#"{"version":"1.0"}"#), .values(host: nil, port: nil))
+    }
+
+    func testTLSIsReadWithPythonsTruthiness() {
+        func tls(_ value: String) -> ProbeTarget.OmlxServerFile { parse(#"{"tls":{"enabled":\#(value)}}"#) }
+        for on in ["true", "1", #""false""#, "[0]"] {
+            XCTAssertEqual(tls(on), .values(host: nil, port: nil, tls: true), on)
+        }
+        for off in ["false", "0", #""""#, "null", "[]", "{}"] {
+            XCTAssertEqual(tls(off), .values(host: nil, port: nil, tls: false), off)
+        }
+        XCTAssertEqual(parse(#"{"tls":{"port":8443}}"#), .values(host: nil, port: nil))
+        guard case .uncheckable = parse(#"{"tls":true}"#) else { return XCTFail("oMLX stops on this") }
+    }
+
+    func testBlankFileIsAbsentBecauseOmlxFallsBackToDefaults() {
+        XCTAssertEqual(parse(""), .absent)
+        XCTAssertEqual(parse(" \n"), .absent)
+    }
+
+    func testValuesThatCannotBecomeAnAddressAreUncheckable() {
+        for text in [#"{"server":{"port":true}}"#, #"{"server":{"port":8123.5}}"#,
+                     #"{"server":{"host":null}}"#, #"{"server":{"host":127}}"#, #"{"server":"x"}"#] {
+            guard case .uncheckable = parse(text) else { return XCTFail("\(text) must not be guessed at") }
+        }
+    }
+
+    func testPythonAcceptsWhatJSONSerializationRejects() {
+        // Python's json accepts NaN, 1e400 and lone surrogates; a file it reads and this
+        // command cannot is one whose address is unknown here.
+        for text in [#"{"x":NaN,"server":{"port":9}}"#, #"{"x":1e400,"server":{"port":9}}"#,
+                     #"{"x":"\ud800","server":{"port":9}}"#] {
+            guard case .uncheckable = parse(text) else { return XCTFail("\(text) must be uncheckable") }
+        }
+    }
+
+    func testRepeatedAddressKeyIsUncheckable() {
+        // Python keeps the last of two equal keys, JSONSerialization the first.
+        guard case .uncheckable = parse(#"{"server":{"port":8000,"port":9999}}"#) else {
+            return XCTFail("two ports, two answers")
+        }
+        XCTAssertEqual(parse(#"{"log_level":"a","log_level":"b","server":{"port":8123}}"#),
+                       .values(host: nil, port: 8123), "a repeat that cannot move the address is left alone")
+    }
+
+    func testSettingsPathFollowsOmlxsBasePathOrder() {
+        let home = URL(fileURLWithPath: "/Users/u")
+        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: ["OMLX_BASE_PATH": "/x"], home: home,
+                                                    bootstrap: "/y")?.path, "/x/settings.json")
+        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: ["OMLX_BASE_PATH": ""], home: home,
+                                                    bootstrap: "  /y \n")?.path, "/y/settings.json")
+        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: [:], home: home, bootstrap: "~/z")?.path,
+                       "/Users/u/z/settings.json")
+        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: [:], home: home, bootstrap: nil)?.path,
+                       "/Users/u/.omlx/settings.json")
+    }
+}

@@ -1,21 +1,32 @@
 # omlx-connector
 
-An MCP server that lets Claude Code, Codex, and other MCP clients delegate text work
-to a model running on **your own machine** via [oMLX](https://github.com/jundot/omlx).
-Give it a file, and the content never passes through the cloud model that you talk to.
+Connects [oMLX](https://github.com/jundot/omlx) to Claude Code, Codex and other MCP clients,
+so that content which must not leave your machine never reaches a cloud API. One install, two
+ways to use it: as the agent, or as a tool that the agent hands a file to.
 
-## Two ways to use a local model, and which one this is
+```bash
+omlx-claude --model <model-id>   # the local model answers you
+```
+```
+local_summarize, local_rewrite, local_classify, …   # Claude answers, and hands over
+                                                    # what must stay local
+```
+
+## Two ways to use a local model
 
 The question that separates them is **who answers you**.
 
 | | **Usage 1** | **Usage 2** |
 |---|---|---|
-| How you start it | `omlx launch claude` (or `bin/claude-local`) | install the MCP server |
+| How you start it | `omlx-claude` | the MCP server's six tools |
 | **Who answers you** | **the local model** | **Claude** |
 | The local model is | the agent itself | a tool the agent calls |
 | Claude involved? | no | yes |
-| Works offline | yes | no (the agent still needs the network) |
+| Works offline | yes, when oMLX runs on this Mac | no (the agent still needs the network) |
 | What you give up | frontier-model reasoning | nothing, except latency on the delegated part |
+
+Both arrive together. Installing the plugin puts `omlx-claude` on your `PATH` and
+registers the MCP server; you do not choose between them at install time.
 
 **Usage 1 — the local model is the agent.** Claude Code becomes an interface to
 Qwen (or whatever you loaded). Nothing you type reaches Anthropic. Everything runs
@@ -43,27 +54,73 @@ unpublished research, student or client records — but which still needs summar
 cleaning up, or sorting. Usage 1 would also keep it local, but at the price of doing
 *all* your work on the smaller model.
 
-### On `bin/claude-local` (usage 1)
+### What `omlx-claude` does that `omlx launch claude` does not
 
-`omlx launch claude` is oMLX's own command and is the official way to do usage 1.
-`bin/claude-local` is **not official** — it is a wrapper around that same command,
-here because the official path currently breaks for a common configuration:
+`omlx launch claude` is oMLX's own command, and `omlx-claude` **execs into it** —
+this is a layer on top, not a replacement. oMLX's integration carries knowledge that
+keeps moving (tier mapping, the auto-compact denominator, the LSP prefix-cache
+footgun, the telemetry trade-off), and reimplementing that here would fork it and
+then let it rot.
 
-- If your `~/.claude/settings.json` sets `ANTHROPIC_BASE_URL` (any gateway, proxy,
-  or rate-limiting plugin does), it **overrides** the launcher's value, because
-  Claude Code ranks a settings-file `env` block above inherited environment
-  variables. Requests leave for whatever that points at and you get
-  `401 Invalid bearer token` — while the oMLX log shows nothing arrived
-  ([jundot/omlx#2715](https://github.com/jundot/omlx/issues/2715)).
-- On plans where Opus is auto-upgraded to a 1M context window, the model ID gains a
-  `[1m]` suffix, and `CLAUDE_CODE_MAX_CONTEXT_TOKENS` stops applying
-  ([jundot/omlx#2716](https://github.com/jundot/omlx/issues/2716)).
+What the layer adds:
 
-The wrapper passes the same values through `--settings` — a documented Claude Code
-CLI argument, which outranks user settings and applies to that launch only — and
-sets `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`. Your own config is never modified. **If
-those two issues are fixed upstream, this file should be deleted**; it exists to
-make the official path work, not to replace it.
+- **A settings override that survives your own settings.** The launcher passes its
+  configuration as environment variables, but Claude Code ranks a settings-file
+  `env` block above inherited environment. If your `~/.claude/settings.json` sets
+  `ANTHROPIC_BASE_URL` — any gateway, proxy, or rate-limiting plugin does — the
+  launcher's value is silently overridden, requests leave for whatever that points
+  at, and you get `401 Invalid bearer token` while the oMLX log shows nothing
+  arrived ([jundot/omlx#2715](https://github.com/jundot/omlx/issues/2715)).
+  `omlx-claude` re-asserts those keys through `--settings`, a CLI argument, which
+  outranks the user, project and local settings files and applies to that launch only.
+  Your own config is never modified. **One scope still beats it:** managed (MDM/policy)
+  settings outrank command-line arguments, and cannot be overridden. Those files are read
+  separately from every other scope: a policy `ANTHROPIC_BASE_URL` off this machine, a
+  cloud provider switch turned on, a `no_proxy` without the server's address, a
+  `policyHelper`, or a policy file that cannot be read the way Claude Code reads it makes the
+  launch refuse. Of the other policy keys, those that change what this launch or oMLX sets are
+  named at launch. The rest are not, including telemetry that exports the conversation.
+- **Auto mode off, because the premise changed.** Auto mode is Claude Code's built-in
+  starting mode on Pro, Max and Team plans (Claude Code 2.1.228 and later; 2.1.233 on native
+  Windows), and in it a classifier reviews each action instead of you — a trade calibrated
+  for a hosted model doing the acting. Swapping in a local model is what this command is
+  *for*, so the launch asserts `disableAutoMode` and the session starts in Manual, with
+  `auto` absent from the Shift+Tab cycle. That assertion is what does it: observed with
+  Claude Code 2.1.300 and oMLX 0.7.0 (October 2026), the same session without it starts in auto. Pass
+  `--permission-mode auto` and you are told it was overridden rather than left to find
+  out. `OMLX_ALLOW_AUTO_MODE=1` — exactly `1` — keeps auto mode. Note the claim's size:
+  the launch *asserts* auto mode off. Managed policy outranks `--settings`, and a
+  `--settings` of your own replaces ours ([#10](https://github.com/PsychQuant/omlx-connector/issues/10)).
+- **Your own `--settings` has to be complete.** Next to `env` it may hold only what this launch
+  sets itself, such as `disableAutoMode`, and it has to set the
+  address, each cloud provider switch to `"0"`, and `NO_PROXY` and `no_proxy` with the server's
+  address. Otherwise the launch refuses and prints what is missing. Put other settings in your
+  user or project settings.
+- **More than the endpoint.** `API_TIMEOUT_MS` is in the override too, and it is not
+  decoration: the launcher sets it to 3,000,000 because a cold model load alone can
+  outlast a normal timeout, and a settings file that shadows it aborts inference
+  mid-generation.
+- **Honesty about what it cannot cover.** Some of what the launcher sets depends on
+  which model oMLX ends up serving — the tier defaults, the context window. Those
+  cannot be re-asserted from outside without reimplementing oMLX's model selection,
+  so instead the command *names* them when your settings would shadow them. A
+  warning beats silence about a key nobody controls.
+- **A preflight against the right address.** `--host` and `--port` are read (not
+  consumed — they still belong to oMLX) so that the reachability check probes the
+  server the launcher is about to use.
+- **An expiry notice.** It records the oMLX version this workaround was last read
+  against and says so when yours is newer, so "upstream may have fixed this" is
+  something the tool tells you rather than something you have to remember.
+
+**What it does not do:** bound your context window.
+[#2716](https://github.com/jundot/omlx/issues/2716) remains unfixed here. The launch
+sets `CLAUDE_CODE_DISABLE_1M_CONTEXT`, but Claude Code honours that only for model ids
+it recognizes, and an oMLX-served id never is — it prints a warning saying as much at
+startup. Tracked as [#6](https://github.com/PsychQuant/omlx-connector/issues/6).
+
+**Is it still needed?** Yes, as of oMLX 0.8.10.dev2. Both upstream issues were closed on
+2026-11-02 by a bot, for having no activity, and neither was fixed: `omlx launch claude` still
+passes its configuration as environment variables.
 
 ## What stays on your machine
 
@@ -94,6 +151,8 @@ What this does not do:
   tells it not to; a hook that refuses it is planned
   ([#49](https://github.com/PsychQuant/omlx-connector/issues/49)).
 - It does not take back a text that is already in the conversation.
+- It does not know where a port leads. If you use
+  [an oMLX on another Mac](#using-an-omlx-on-another-mac-you-own), the text goes to that Mac.
 - It is not a way to give the agent less access. The tools read any file that you can read,
   also one that Claude Code is set to refuse. An agent could have a copy written and read
   that. It can also have a new file written, with text that it asked the model for. Allow
@@ -105,13 +164,22 @@ request, so a long one can fail or be cut off. `local_translate` is the exceptio
 
 ## The loopback guarantee
 
-The server **refuses to send anything to a non-loopback host**:
+**Both** entry points refuse to send anything to a non-loopback host.
 
 ```
 $ OMLX_BASE_URL=https://api.example.com OmlxConnectorMCP --ping
 OmlxConnectorMCP: Refusing to send content to non-loopback host 'api.example.com'.
 This server exists so that content stays on this machine. If 'api.example.com' is a
 machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
+
+$ OMLX_URL=http://api.example.com:8000 omlx-claude
+omlx-claude: Refusing to run a session against non-loopback host 'api.example.com' (http://api.example.com:8000).
+This command exists so that content stays on this machine, and the
+address resolved here is asserted into ANTHROPIC_BASE_URL above every
+settings file you write — so the whole session, and the API token, would
+go there.
+If 'api.example.com' is a machine you own and you intend that, set
+OMLX_ALLOW_REMOTE=1.
 ```
 
 This is enforced in code rather than promised in documentation, because a privacy
@@ -119,15 +187,30 @@ property that depends on nobody mis-editing a config file is not a privacy prope
 Only plain spellings count as this machine: `127.0.0.1` (or another 127.x.x.x address
 written as four plain decimal numbers), `localhost` and `[::1]`. So `127.example.com`,
 `0127.0.0.1` and `127.1` are refused, and a redirect from the server to a refused host is
-not followed. `OMLX_ALLOW_REMOTE=1` exists for the one legitimate exception — an oMLX
-instance on another machine you own — and requires a deliberate act to enable. It covers
-only the host you name in `OMLX_BASE_URL`: a redirect from that host is followed to the
-same host or back to this machine, and refused to any other host.
+not followed.
+
+For an oMLX on another Mac you own, use an SSH forward: see
+[Using an oMLX on another Mac you own](#using-an-omlx-on-another-mac-you-own). The check then
+passes, because the forward has an address on this machine, and **the text still goes to the
+other Mac**. `OMLX_ALLOW_REMOTE=1` is the other way, and requires a deliberate act to enable. It
+sends to an address on the network, and that section says what it costs.
+
+For the MCP server the setting covers only the host you name in `OMLX_BASE_URL`: a redirect from
+that host is followed only to the same host, and not from `https` to `http`. For
+`omlx-claude` it covers whichever host that command finds: `--host`, `OMLX_URL`, `OMLX_HOST`, or
+the one in the oMLX settings. Look at those before you set it.
+
+The two commands share **one** implementation of this, `LoopbackPolicy` in
+`OmlxConnectorCore`. `omlx-claude` once shipped without any loopback check, and a second copy
+of a rule like this is one copy plus a future difference. An address in another spelling is
+refused even with `OMLX_ALLOW_REMOTE=1`: the setting means "the machine I named is mine", and
+such an address can name two machines.
 
 ## Requirements
 
 - macOS 14+, Apple silicon
-- [oMLX](https://github.com/jundot/omlx) running locally, with at least one model
+- [oMLX](https://github.com/jundot/omlx) running, with at least one model: on this Mac, or on
+  [another Mac you own](#using-an-omlx-on-another-mac-you-own)
 - Swift 5.9+ to build from source
 
 ## Install
@@ -148,11 +231,11 @@ Download `omlx-connector-<version>.mcpb` from
 [Releases](https://github.com/PsychQuant/omlx-connector/releases/latest) and open it.
 The bundle carries the signed binary, so there is nothing else to install.
 Its settings have one field, **oMLX base URL** (default `http://127.0.0.1:8000`),
-passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port,
-such as an SSH forward. Include the `http://`; a value without a scheme stops the
+passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port. Include the `http://`; a value without a scheme stops the
 server at startup. An empty field means the default, and the loopback rule above
 still applies to whatever is entered. With an SSH forward, the text goes to the
-machine at the other end of it (see [PRIVACY.md](mcpb/PRIVACY.md)).
+machine at the other end of it (see [PRIVACY.md](mcpb/PRIVACY.md)), and if that oMLX has a key,
+as it should, the bundle [cannot use it yet](#using-an-omlx-on-another-mac-you-own).
 
 ### Manual
 
@@ -204,27 +287,42 @@ make test
 
 ### Usage 1 — running the agent itself on a local model
 
-Everything above installs the MCP server, which is usage 2. Usage 1 needs no
-install: it is oMLX's own command.
-
 ```bash
-omlx launch claude --model <model-id>
+omlx-claude --model <model-id>
 ```
 
-If that gives you `401 Invalid bearer token` while the oMLX log shows no incoming
-request, you are hitting [#2715](https://github.com/jundot/omlx/issues/2715). Until
-it is fixed, use the wrapper in this repo, which works around it and
-[#2716](https://github.com/jundot/omlx/issues/2716) without touching your config:
+Where it comes from depends on how you installed:
 
-```bash
-cp bin/claude-local ~/bin/ && chmod +x ~/bin/claude-local
-claude-local --model <model-id>
-```
+| Install route | Gets `omlx-claude`? |
+|---|---|
+| Plugin (marketplace) | **Yes** — a session-start hook keeps `~/bin/omlx-claude` current |
+| From a clone | `make install-omlx-claude` |
+| Release asset | download `omlx-claude`, `chmod +x`, put it on your `PATH` |
+| `.mcpb` bundle (Claude Desktop) | **No** — see below |
+
+**The `.mcpb` bundle ships the MCP server only.** Claude Desktop has no terminal for
+a command to be typed into, so a launcher inside the bundle would be weight nobody
+could reach. If you installed that way and are looking for `omlx-claude`, nothing is
+broken — take it from the release assets instead.
+
+`~/bin` must be on your `PATH` for the command to be found. When the plugin has just
+installed the command, it tells you if it is not.
+
+> `bin/claude-local` is the former name of this command. It still forwards, prints a
+> deprecation notice, and **is removed in 0.5.0**.
 
 The model must have a context window of **at least 48K** — Claude Code refuses
 smaller ones outright, which rules out some otherwise capable models (`Qwen3-32B` is
 40,960 and cannot be used). Run `local_models`, or check `max_context_window` at
 `/v1/models/status`, before picking.
+
+**Do not name a local model `claude-…`.** oMLX passes the advertised window through
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, and oMLX's own source marks the exception as confirmed
+live: that variable is *ignored* for model ids which canonicalize to `claude-*`, because
+Claude Code trusts its built-in window for those instead. The auto-compact denominator
+(`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) still carries the advertised value, so the two scales
+stop agreeing — and nothing reports it. The avoidance is entirely in your hands: pick a
+model id that does not begin with `claude-`.
 
 ## Tools
 
@@ -324,12 +422,15 @@ unload between sessions:
 curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
+If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
+`-H "Authorization: Bearer $OMLX_TOKEN"`.
+
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
-| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
+| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any other host is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom. `local_translate` waits at least 600 |
@@ -347,7 +448,8 @@ server:
 - **Codex**: add `env = { OMLX_TOKEN = "..." }` to the server in `~/.codex/config.toml`. The
   same caution applies.
 - **Claude Desktop**: the bundle has no field for the key yet
-  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). Use the setting below.
+  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). When oMLX runs on this Mac, use
+  the setting below.
 
 To keep the key out of files, store it in the macOS keychain once, and read it from there in
 your shell profile. The first command asks for the key:
@@ -357,14 +459,17 @@ security add-generic-password -s omlx-api-key -a "$USER" -w
 export OMLX_TOKEN="$(security find-generic-password -s omlx-api-key -a "$USER" -w)"
 ```
 
-Everything that Claude Code starts from that shell can read the variable. `bin/claude-local`
-reads it too and passes the key on the command line, where other programs can see it
-([#8](https://github.com/PsychQuant/omlx-connector/issues/8)).
+Everything that Claude Code starts from that shell can read the variable. `omlx-claude` reads
+it too and passes the key on the command line, where other programs can see it
+([#8](https://github.com/PsychQuant/omlx-connector/issues/8)). With `OMLX_ALLOW_REMOTE=1` it also
+sends the key to the other machine over plain `http`, because `omlx launch` knows no other way.
+What follows is about the MCP server.
 
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
-not get it, and another machine gets it only over `https`. When oMLX refuses a request, the
-error says whether the key is missing, wrong or was held back.
+not get it, and another machine gets it only over `https` or through an SSH forward. When oMLX refuses a request, the
+error says whether the key is missing, wrong or was held back. With a key and an `http` address on
+another machine, nothing is sent at all.
 
 Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
 oMLX app (`auth.skip_api_key_verification` in its settings file). It has an effect only while
@@ -373,6 +478,130 @@ file also holds the key.
 
 `127.0.0.1` is the default rather than `localhost` because the latter can resolve to
 `::1` first, which a server bound only to IPv4 will refuse.
+
+## Using an oMLX on another Mac you own
+
+The model can run on a second Mac, for example one with more memory. Call the Mac where you
+work **A** and the Mac with oMLX **B**. Leave oMLX on B listening on `127.0.0.1` only, which is
+its default, and bring that port to A over SSH. Both usages then work, and oMLX on B is not open
+to the network.
+
+**The text leaves A.** It travels inside the SSH connection and is processed on B. The
+connector cannot see this: to it, the near end of the forward is an address on this machine. Use
+it only between machines you control.
+
+The Claude Desktop bundle cannot be used this way yet, because it has no field for the key
+([#22](https://github.com/PsychQuant/omlx-connector/issues/22)).
+
+### Setup
+
+1. **On B**, set an API key in oMLX, and turn on Remote Login (System Settings, General,
+   Sharing).
+2. **On A**, forward the port. The last `B` is the name or address that you give to `ssh`, and the
+   last `8000` is the port of oMLX on B:
+
+   ```bash
+   ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:8000:127.0.0.1:8000 B
+   ```
+
+   The command prints nothing and keeps running.
+
+   If oMLX is installed on A, which `omlx-claude` needs, its app starts a server there too, usually
+   on port 8000. If you do not need that server, stop it and turn off "Automatically start server
+   on launch" in the app. To keep it, use `-L 127.0.0.1:8001:127.0.0.1:8000`, and 8001 in place of
+   8000 in the next steps.
+3. **On A**, put the key of B in `OMLX_TOKEN`, as in
+   [oMLX with an API key](#omlx-with-an-api-key). If the key of an oMLX on A is in your keychain
+   already, use another name than `omlx-api-key` for this one, in both commands there.
+
+   For the MCP tools with port 8001, also set `OMLX_BASE_URL=http://127.0.0.1:8001` in the same
+   place. The tools then use B, and no longer the oMLX on A.
+4. Check the MCP tools. If you want only `omlx-claude`, go on to step 5. The terminal needs what you
+   set in step 3: if it is only in `~/.claude/settings.json`, export it first.
+
+   ```bash
+   OmlxConnectorMCP --ping
+   ```
+
+   Then restart Claude Code and have it call `local_models`, which must list the models of B.
+5. Start `omlx-claude` with the key and the port. `OMLX_TOKEN` has to be set in this terminal as
+   well:
+
+   ```bash
+   omlx-claude --api-key "$OMLX_TOKEN" --host 127.0.0.1 --port 8000 --model <model on B>
+   ```
+
+`omlx-claude` needs the `omlx` command on A and on your `PATH`, but no server running there. The
+command comes with the oMLX app, in `~/.omlx/bin`, or with Homebrew. Some more about it:
+
+- Give it the key with `--api-key`. With `OMLX_TOKEN` alone, `omlx launch` cannot list the models
+  of B ([#64](https://github.com/PsychQuant/omlx-connector/issues/64)).
+- Name the port even when it is 8000. Otherwise the command takes the port from the oMLX settings
+  of A, and the session may run on A.
+- Models for the Opus, Sonnet and Haiku tiers that are saved in the oMLX settings of A are used as
+  well. If B does not have them, name others with `--opus`, `--sonnet` and `--haiku`.
+
+### What to know
+
+- When the forward is down, the error says to start oMLX, or that oMLX did not answer in time.
+  Check the forward first. An oMLX that you start on A can take its port.
+- While the forward is down, another program on A can listen on its port, and would then get the
+  text and the key. The connector cannot tell the difference.
+- oMLX on B keeps a cache of what it has read on its disk, governed by the oMLX settings there.
+- Keep the key. Without one, or with "Disable All Authentication" or "Allow Inference Without API
+  Key" turned on in oMLX, every program on A and B can use the model, and so may a web page that
+  is open in a browser there. Without a key, or with the first setting, programs can take over the
+  admin page too. This also holds when an error message suggests to let oMLX skip the check.
+
+### Why not `OMLX_ALLOW_REMOTE=1`
+
+That setting lets both commands send to an address on the network, so oMLX on B has to listen
+there, and everyone on that network can reach it.
+
+- `omlx-claude` can use only `http`. The text and the key travel unencrypted.
+- The MCP server sends nothing to another machine over `http` when `OMLX_TOKEN` is set. **Without
+  a key it sends the text**, unencrypted. So give it only an `https` address, with a certificate
+  that A trusts.
+- With `https` turned on, oMLX offers `http` only on B itself. So one oMLX cannot serve both
+  commands in this way.
+
+<details>
+<summary>Keeping the forward up with a LaunchAgent</summary>
+
+Log in to B with a key that needs no passphrase typed in, and connect once by hand, so that the
+host key of B is known. Stop a forward that you started by hand. Save this on A as
+`~/Library/LaunchAgents/local.omlx-forward.plist`, with the name of B in place of `B`. If you use
+port 8001, change the first `8000` in the line with `-L` to `8001`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.omlx-forward</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/ssh</string>
+    <string>-N</string>
+    <string>-o</string><string>BatchMode=yes</string>
+    <string>-o</string><string>ExitOnForwardFailure=yes</string>
+    <string>-o</string><string>ServerAliveInterval=30</string>
+    <string>-L</string><string>127.0.0.1:8000:127.0.0.1:8000</string>
+    <string>B</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+</dict>
+</plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.omlx-forward.plist   # start
+launchctl bootout gui/$(id -u)/local.omlx-forward                                  # stop
+```
+
+</details>
 
 ## Signing & notarization
 
@@ -385,10 +614,20 @@ export NOTARY_PROFILE="<notarytool keychain profile>"
 make release-signed
 ```
 
+Binaries reach users through `plugin/bin/fetch-release-binary.sh`, which refuses to
+install anything that does not match the published `.sha256` **and** carry a Developer ID
+signature from this project's team. Both the MCP wrapper and the session-start hook
+delegate to it, so there is one download path rather than two that can drift apart.
+
+Both binaries are signed and go to Apple in a single notarization submission, so
+the second one costs no extra round-trip. The script prints the exact
+`gh release create` line; every asset it names is matched downstream by filename,
+so leaving one out surfaces as a download error pointing nowhere useful.
+
 ## Related
 
-`omlx launch claude` — running the agent itself on a local model — is a separate
-concern handled upstream. Two issues found while setting that up are filed there:
+Two upstream issues found while building usage 1. Both were closed as inactive, without a
+fix. Only the first is worked around here; the second is merely tracked:
 
 - [jundot/omlx#2715](https://github.com/jundot/omlx/issues/2715) — `ANTHROPIC_BASE_URL`
   set by the launcher is silently overridden by a `~/.claude/settings.json` `env`

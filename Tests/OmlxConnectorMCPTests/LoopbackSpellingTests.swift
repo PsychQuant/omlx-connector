@@ -77,7 +77,6 @@ final class LoopbackSpellingTests: XCTestCase {
             "http://127.evil.invalid",
             "http://127.0.0.1.evil.invalid:8000",
             "http://127.0.0.256",
-            "http://0127.13.37.42:8000",
         ] {
             XCTAssertThrowsError(
                 try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": raw]),
@@ -87,6 +86,20 @@ final class LoopbackSpellingTests: XCTestCase {
                     return XCTFail("expected nonLoopbackRefused for \(raw), got \(error)")
                 }
             }
+        }
+    }
+
+    func testResolveRefusesAnUnclearSpellingAsWrittenInTheURL() {
+        // `URL.host` decodes percent signs and drops brackets, so the check has to look at the
+        // host as written (#35). None of these gets the advice to set OMLX_ALLOW_REMOTE.
+        for raw in [
+            "http://0127.13.37.42:8000", "http://127.1:8000", "http://127%2E0%2E0%2E1:8000",
+            "http://%6cocalhost:8000", "http://[127.0.0.1]:8000", "http://[::ffff:127.0.0.1]:8000",
+        ] {
+            XCTAssertThrowsError(
+                try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": raw, "OMLX_ALLOW_REMOTE": "1"]),
+                "\(raw) must not pass the gate"
+            )
         }
     }
 
