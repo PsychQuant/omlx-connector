@@ -1120,11 +1120,11 @@ import rpc
 names = ["mlx-community--Qwen3-0.6B-4bit", "Qwen3.6-35B-A3B-OptiQ-4bit-REAP-19B", "Qwen3.8-27B-oQ4e-mtp",
          "gpt-oss-20b-MXFP4-Q8", "GLM-4.1V-9B-Thinking-5bit", "llama-3-70b-instruct", None,
          "Qwen3.6-27B-oQ3.5e-mtp", "x-oQ2.5", "x-3.5bit",
-         "Mistral-7B-v0.2.Q4_K_M.gguf", "Qwen2.5-7B-Instruct.4bit"]
+         "Mistral-7B-v0.2.Q4_K_M.gguf", "Qwen2.5-7B-Instruct.4bit", "Mistral-7B-v0.2.4bit"]
 print([rpc.quantization(name) for name in names])
 PY
 )
-if [ "$quant" = "['4bit', '4bit', 'oQ4e', 'MXFP4-Q8', '5bit', None, None, 'oQ3.5e', 'oQ2.5', '3.5bit', 'Q4_K_M', '4bit']" ]; then
+if [ "$quant" = "['4bit', '4bit', 'oQ4e', 'MXFP4-Q8', '5bit', None, None, 'oQ3.5e', 'oQ2.5', '3.5bit', 'Q4_K_M', '4bit', '4bit']" ]; then
     echo "  ok   — the quantization is read from the model id, and is null when the id does not say"
     PASS=$((PASS + 1))
 else

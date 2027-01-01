@@ -159,7 +159,12 @@ do {
 }
 
 // Managed policy outranks --settings, so it is judged on its own and before anything else.
-switch LaunchSettings.managedGate(baseURL: probeURL) {
+let crossSession = ProbeTarget.flagPresent("--cross-session", in: forwarded)
+let userSettings = LaunchSettings.loadUserSettings()
+let userEnv = userSettings["env"] as? [String: Any] ?? [:]
+switch LaunchSettings.managedGate(
+    baseURL: probeURL, inherited: LaunchSettings.inheritedEnv(userEnv: userEnv), crossSession: crossSession)
+{
 case .failure(let error): fail(error)
 case .success(let notice?): note("\(LauncherIdentity.name): \(notice)")
 case .success(nil): break
@@ -168,8 +173,6 @@ case .success(nil): break
 // Keys we decline to assert — those whose values depend on oMLX's model selection,
 // plus the credential when the operator did not supply one. Name them instead of
 // pretending we control them.
-let userSettings = LaunchSettings.loadUserSettings()
-let userEnv = userSettings["env"] as? [String: Any] ?? [:]
 let conflicts = LaunchSettings.unwinnableConflicts(
     userSettings: userSettings, authToken: authToken)
 if !conflicts.isEmpty {
@@ -188,7 +191,7 @@ do {
     settings = try LaunchSettings.settingsJSON(
         baseURL: probeURL, authToken: authToken,
         userEnv: userEnv,
-        crossSession: ProbeTarget.flagPresent("--cross-session", in: forwarded))
+        crossSession: crossSession)
 } catch {
     fail(error)
 }
@@ -198,7 +201,9 @@ do {
 // ours, it replaces it whole. Refuse unless it keeps the session where the check above looked;
 // name it otherwise, because silently losing the override is what #10 was filed about.
 switch LaunchSettings.forwardedSettingsOutcome(
-    LaunchSettings.forwardedSettingsVerdict(arguments: forwarded, baseURL: probeURL))
+    LaunchSettings.forwardedSettingsVerdict(
+        arguments: forwarded, baseURL: probeURL,
+        managedAddress: (LaunchSettings.loadManagedSettings()["env"] as? [String: Any])?["ANTHROPIC_BASE_URL"] as? String))
 {
 case .silent:
     break

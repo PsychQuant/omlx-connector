@@ -36,6 +36,10 @@ final class MatchCategoryTests: XCTestCase {
         XCTAssertEqual(match("It is a Bug Report, I think", ["bug", "bug report"]), "bug report")
         XCTAssertEqual(match("判斷為不相關", ["相關", "不相關"]), "不相關")
         XCTAssertNil(match("Category: feature requests.", ["feature", "feature request"]))
+        XCTAssertNil(match("Not a bug. These are feature requests.", ["bug", "feature", "feature request"]),
+                     "the rejected label must not win because the other two are unclear")
+        XCTAssertEqual(match("It is invalid.", ["valid", "invalid"]), "invalid")
+        XCTAssertEqual(match("I cannot say yes", ["no", "yes"]), "yes")
     }
 
     func testTheClosestSpellingWins() {

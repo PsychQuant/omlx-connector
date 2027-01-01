@@ -264,11 +264,9 @@ final class LaunchSettingsTests: XCTestCase {
     }
 
     func testTheManagedRefusalSaysWhyAndWhatToDo() {
-        // The verdict is unit-tested and mutation-proven; the two lines in main.swift that
-        // act on it are not, because that file execs. Pinning the message is what can be
-        // checked here — a refusal whose text went empty would still "work" and tell the user
-        // nothing, and this one has to explain that the address checked moments earlier is
-        // not the address the session would use.
+        // A refusal whose text went empty would still "work" and tell the user nothing, and
+        // this one has to explain that the address checked moments earlier is not the address
+        // the session would use.
         let text = LaunchError.managedBaseURLRefused(host: "policy.corp").errorDescription ?? ""
         XCTAssertTrue(text.contains("policy.corp"))
         XCTAssertTrue(text.contains("managed"))
@@ -478,6 +476,20 @@ final class ManagedAutoModeTests: XCTestCase {
             .contains("permissions.disableAutoMode"))
     }
 
+    func testEveryManagedKeyThatThisLaunchSetsIsNamed() {
+        for key in LaunchSettings.overrideKeyNames
+        where !LaunchSettings.providerSwitches.contains(key) && key != "disableAutoMode" {
+            let managed: [String: Any] = key == "useAutoModeDuringPlan" ? [key: true] : ["env": [key: "x"]]
+            XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: managed), [key])
+        }
+        XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: ["useAutoModeDuringPlan": false]), [])
+        XCTAssertEqual(LaunchSettings.managedConflicts(
+            managedSettings: ["env": ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]]), [], "it agrees with us")
+        let updater: [String: Any] = ["env": ["DISABLE_AUTOUPDATER": "0"]]
+        XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: updater), [], "only --cross-session sets it")
+        XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: updater, crossSession: true), ["DISABLE_AUTOUPDATER"])
+    }
+
     func testOptInMeansThereIsNothingOfOursToOverride() {
         // #11 IS-3: with OMLX_ALLOW_AUTO_MODE=1 this launch asserts no disableAutoMode, so a
         // notice saying policy overrode it described an assertion that was never made.
@@ -658,6 +670,7 @@ final class ForwardedSettingsTests: XCTestCase {
         for (entry, accepted) in [
             (#""disableAutoMode":"disable""#, true), (#""disableAutoMode":1"#, false), (#""$schema":"x""#, true),
             (#""useAutoModeDuringPlan":false"#, true), (#""useAutoModeDuringPlan":0"#, false),
+            (#""$schema":1"#, false), (#""$schema":null"#, false), (#""cleanupPeriodDays":"absent""#, false),
         ] {
             let text = String(complete().dropLast()) + ",\(entry)}"
             XCTAssertEqual(verdict(["--settings", text]) == .displaces(value: text), accepted,
@@ -668,6 +681,17 @@ final class ForwardedSettingsTests: XCTestCase {
             return XCTFail("Claude Code skips the whole file for one value it does not accept")
         }
         XCTAssertTrue(reason.contains("cleanupPeriodDays"))
+    }
+
+    func testTheExemptionHasToCoverTheAddressThatManagedSettingsName() {
+        func missing(_ noProxy: String) -> [String]? {
+            let text = complete(["NO_PROXY": noProxy, "no_proxy": noProxy])
+            return self.missing(LaunchSettings.forwardedSettingsVerdict(
+                arguments: ["--settings", text], baseURL: "http://127.0.0.1:8000",
+                managedAddress: "http://127.0.0.2:8000"))
+        }
+        XCTAssertEqual(missing("127.0.0.1"), ["NO_PROXY", "no_proxy"])
+        XCTAssertNil(missing("127.0.0.2"))
     }
 
     func testATrailingCommaIsRefused() {
@@ -836,6 +860,7 @@ final class ForwardedSettingsTests: XCTestCase {
             XCTAssertEqual(notice.contains(key), !LaunchSettings.forwardedKeysRequired.contains(key),
                            "\(key): named when it is lost, not when the file had to set it")
         }
+        XCTAssertTrue(notice.contains("OMLX_TOKEN") && notice.contains("--api-key"))
         XCTAssertTrue(notice.contains("disableAutoMode"),
                       "the non-env key is the one a hand-written list would forget")
     }

@@ -27,7 +27,7 @@ exit 0
 STUB
 chmod +x "$WORK/bin/omlx"
 
-# Two ports: one answers, the other sends every request on to the first.
+# Three ports: one answers, one sends every request on to the first, one wants a key.
 cat > "$WORK/server.py" <<'PY'
 import http.server, sys, threading
 class Answer(http.server.BaseHTTPRequestHandler):
@@ -41,14 +41,19 @@ class Redirect(Answer):
         self.send_header("Location", f"http://127.0.0.1:{answer.server_port}{self.path}")
         self.send_header("Content-Length", "0"); self.end_headers()
 redirect = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
-threading.Thread(target=redirect.serve_forever, daemon=True).start()
-print(answer.server_port, redirect.server_port, flush=True)
+class Locked(Answer):
+    def do_GET(self):
+        if self.headers.get("Authorization") == "Bearer good": return super().do_GET()
+        self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers()
+locked = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Locked)
+for server in (redirect, locked): threading.Thread(target=server.serve_forever, daemon=True).start()
+print(answer.server_port, redirect.server_port, locked.server_port, flush=True)
 answer.serve_forever()
 PY
 python3 -I "$WORK/server.py" > "$WORK/ports" &
 SERVER=$!
 for _ in $(seq 50); do [ -s "$WORK/ports" ] && break; sleep 0.1; done
-read -r PORT REDIRECT_PORT < "$WORK/ports" || { echo "FAIL: the test server did not start" >&2; exit 1; }
+read -r PORT REDIRECT_PORT LOCKED_PORT < "$WORK/ports" || { echo "FAIL: the test server did not start" >&2; exit 1; }
 
 PASSED=0 FAILED=0
 # run [VAR=value ...] -- <arguments>   sets OUTPUT and CODE
@@ -93,12 +98,21 @@ check "oMLX's own requests stay off a proxy too" has "env:no_proxy=.corp,127.0.0
 echo '{"env":{"NO_PROXY":".user"}}' > "$WORK/settings.json"
 run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m
 check "in both spellings, with what the user's settings exempt" has "env:NO_PROXY=.user,127.0.0.1,localhost,::1"
+check "and so does the payload" has '"NO_PROXY":".user,127.0.0.1,localhost,::1"'
+echo '{"env":{"ANTHROPIC_MODEL":"x"}}' > "$WORK/settings.json"
+run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m
+check "a key of the user's that outranks oMLX is named" has "your Claude Code settings set ANTHROPIC_MODEL"
 
 run OMLX_PORT="$PORT" -- --model m --cross-session
 check "--cross-session reaches the payload" lacks CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
 
 run OMLX_PORT="$PORT" -- --model m --permission-mode auto
 check "an overridden --permission-mode auto is named" has "turns auto mode off"
+
+run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good -- --model m
+check "the preflight sends the key" lacks "requires a key"
+run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=bad -- --model m
+check "a key that the server rejects stops the launch" refused "rejected the API key"
 
 run OMLX_PORT="$REDIRECT_PORT" OMLX_TOKEN=k -- --model m
 check "the preflight follows no redirect" refused "No oMLX server responding"
@@ -136,6 +150,19 @@ managed '{"env":{"no_proxy":"127.0.0.1"}}'
 check "one with this machine is not" launched
 run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m --host localhost
 check "but it has to name the address in use" refused no_proxy
+managed '{"env":{"DISABLE_AUTOUPDATER":"0"}}'
+check "a managed key that this launch does not set is not named" lacks DISABLE_AUTOUPDATER
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m --cross-session
+check "but it is with the flag that sets it" has "set DISABLE_AUTOUPDATER"
+managed '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.2:'"$PORT"'"}}'
+check "a managed address that nothing exempts is refused" refused 127.0.0.2
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" NO_PROXY=127.0.0.2 -- --model m
+check "the user's own exemption is enough" launched
+managed '{"env":{"ANTHROPIC_BASE_URL":"http://localhost:'"$PORT"'"}}'
+check "a managed address on this machine is accepted" launched
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m \
+    --settings "${ours//127.0.0.1,localhost,::1/127.0.0.1}"
+check "but then a --settings has to exempt that one" refused NO_PROXY
 managed '{"env":{"API_TIMEOUT_MS":"1"}}'
 check "another managed key is named" has "managed (MDM/policy) settings on this Mac set API_TIMEOUT_MS"
 

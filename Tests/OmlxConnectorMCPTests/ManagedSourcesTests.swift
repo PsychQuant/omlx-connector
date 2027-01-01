@@ -36,12 +36,14 @@ final class ManagedSourcesTests: XCTestCase {
         return url
     }
 
-    private func gate(_ text: String, prefs: [URL] = [], baseURL: String = "http://127.0.0.1:8000") throws
+    private func gate(
+        _ text: String, prefs: [URL] = [], baseURL: String = "http://127.0.0.1:8000", inherited: [String: Any] = [:]
+    ) throws
         -> Result<String?, LaunchError>
     {
         try json("managed-settings.json", text)
         return LaunchSettings.managedGate(
-            baseURL: baseURL, autoModeOptIn: false,
+            baseURL: baseURL, inherited: inherited, autoModeOptIn: false,
             paths: LaunchSettings.managedScopePaths(directory: dir), preferencePaths: prefs)
     }
 
@@ -64,6 +66,12 @@ final class ManagedSourcesTests: XCTestCase {
         guard case .failure(.managedSettingsUncheckable) = try gate("{}", prefs: [unreadable]) else {
             return XCTFail("a profile that cannot be read")
         }
+        try json("managed-settings.d/50.json", #"{"env":null}"#)
+        guard case .failure(.managedSettingsUncheckable) = try gate(#"{"env":{"ANTHROPIC_BASE_URL":"https://gw.corp"}}"#)
+        else { return XCTFail("a later file must not hide the address of an earlier one") }
+        try json("managed-settings.d/50.json", "{}")
+        guard case .failure(.managedSettingsUncheckable) = try gate("{}", prefs: [plist("env.plist", ["env": "x"])])
+        else { return XCTFail("nor a profile") }
         guard case .success(let notice?) = try gate(#"{"env":{"API_TIMEOUT_MS":"1"}}"#) else {
             return XCTFail("a key that cannot move the session is named")
         }
@@ -79,13 +87,15 @@ final class ManagedSourcesTests: XCTestCase {
         let helper = #"{"policyHelper":{"path":"/x"}}"#
         XCTAssertTrue(try refused("{}", ["policyHelper": ["path": "/x"]]))
         XCTAssertFalse(try refused(helper, ["model": "x"]), "the profile is selected, and the file is skipped")
-        XCTAssertTrue(try refused(helper, ["model": "x", "managedSourcesBehavior": "merge"]))
+        XCTAssertFalse(try refused(helper, ["model": "x", "managedSourcesBehavior": "merge"]), "merged or not")
     }
 
     func testAManagedProxyExemptionHasToCoverTheServer() throws {
         // Round 8: managed settings win over the exemption that this launch sets.
         func refused(_ env: String, baseURL: String = "http://127.0.0.1:8000") throws -> Bool {
-            try gate(#"{"env":{"HTTP_PROXY":"http://p:1",\#(env)}}"#, baseURL: baseURL) == .failure(.managedProxyRefused)
+            guard case .failure(.managedProxyRefused) =
+                try gate(#"{"env":{"HTTP_PROXY":"http://p:1",\#(env)}}"#, baseURL: baseURL) else { return false }
+            return true
         }
         XCTAssertTrue(try refused(#""no_proxy":".corp""#))
         XCTAssertTrue(try refused(#""no_proxy":"""#))
@@ -98,11 +108,14 @@ final class ManagedSourcesTests: XCTestCase {
         }
         XCTAssertFalse(try refused(#""no_proxy":"LocalHost""#, baseURL: "http://localhost:8000"))
         XCTAssertFalse(try refused(#""NO_PROXY":".corp""#), "ours is the no_proxy that counts")
+        guard case .success = try gate(#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.2:9"}}"#,
+                                       inherited: ["no_proxy": "127.0.0.2"])
+        else { return XCTFail("and ours keeps what the user exempts") }
         guard case .failure(.managedSettingsUncheckable) = try gate(
             #"{"env":{"no_proxy":"127.0.0.1","no_proxy":".corp"}}"#)
         else { return XCTFail("a repeated exemption is read differently by the two parsers") }
         let profile = try plist("p.plist", ["env": ["no_proxy": "10.0.0.0/8"]])
-        XCTAssertEqual(try gate("{}", prefs: [profile]), .failure(.managedProxyRefused))
+        XCTAssertEqual(try gate("{}", prefs: [profile]), .failure(.managedProxyRefused(host: "127.0.0.1")))
     }
 
     private func load(prefs: [URL] = []) -> [String: Any] {

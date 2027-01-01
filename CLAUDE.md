@@ -72,7 +72,7 @@ CLI argument, so it outranks the user's `settings.json` — that is the whole
 mechanism against [#2715](https://github.com/jundot/omlx/issues/2715)). **It does not
 outrank managed/MDM policy settings**, which sit above command-line arguments. So
 `LaunchSettings.managedGate` refuses a policy that could move the session, and names those of its
-other keys that this launch or oMLX sets. Managed settings are read **separately from every other scope** — merging them made the promise
+other keys that change what this launch or oMLX sets. Managed settings are read **separately from every other scope** — merging them made the promise
 unkeepable, because a merged key cannot be attributed and `ANTHROPIC_BASE_URL` is one we
 normally win. Any text claiming `--settings` "outranks everything" is wrong; five such
 claims had to be corrected at once, and the warning they described did not exist for a

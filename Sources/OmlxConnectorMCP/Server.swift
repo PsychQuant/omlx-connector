@@ -438,9 +438,9 @@ final class OmlxConnectorServer {
     /// request" resolved to `bug`, so the eval harness's accuracy signal scored a wrong answer
     /// as correct (issue #1, round-4 verify). A reply that names two options has not chosen
     /// one: that is `matched: false`, which is also the right outcome for an honest refusal
-    /// that names the options it rejects. What this still cannot do is tell "not X; Y" from a
-    /// wrong answer — but that now yields an unmatched row rather than a matched wrong one,
-    /// which is the safe direction, and the harness's case file says so.
+    /// that names the options it rejects. What this still cannot do is read a "not": "not X; Y"
+    /// yields an unmatched row, which is the safe direction, but "not X" alone, or with a Y in
+    /// another form such as a plural, yields X.
     static func matchCategory(_ raw: String, in categories: [String]) -> String? {
         let decoration = CharacterSet.whitespacesAndNewlines.union(
             CharacterSet(charactersIn: ".。!！?？,，、:：;；\"'“”‘’`*_~「」『』（）()〔〕[]【】《》〈〉{}"))
@@ -458,16 +458,18 @@ final class OmlxConnectorServer {
 
         // A label counts only as a whole word: "I cannot say" does not name the label "no". And
         // it counts only where it is not part of a longer label: "bug report" does not name "bug",
-        // and "valid, not invalid" names both of its labels. "Feature requests" does not name
-        // "feature" either, so the longer label need not be a whole word.
+        // and "valid, not invalid" names both of its labels. In "feature requests" it is open
+        // which of "feature" and "feature request" is meant, so both count and there is no answer.
         let found = categories.map { (label: $0, places: places(of: $0, in: raw)) }
+        func isInside(_ inner: Range<String.Index>, _ outer: Range<String.Index>) -> Bool {
+            inner != outer && outer.lowerBound <= inner.lowerBound && inner.upperBound <= outer.upperBound
+        }
+        let wholeWords = found.flatMap(\.places).filter(\.isWholeWord).map(\.range)
         let named = found.filter { candidate in
-            candidate.places.contains { place, isWholeWord in
-                isWholeWord && !found.contains {
-                    $0.places.contains { longer, _ in
-                        longer != place && longer.contains(place.lowerBound) && longer.upperBound >= place.upperBound
-                    }
-                }
+            candidate.places.contains { place in
+                place.isWholeWord
+                    ? !wholeWords.contains { isInside(place.range, $0) }
+                    : wholeWords.contains { isInside($0, place.range) }
             }
         }.map(\.label)
         if Set(named.map { $0.lowercased() }).count == 1 {
@@ -476,7 +478,7 @@ final class OmlxConnectorServer {
         return nil
     }
 
-    private static func places(of label: String, in text: String) -> [(Range<String.Index>, isWholeWord: Bool)] {
+    private static func places(of label: String, in text: String) -> [(range: Range<String.Index>, isWholeWord: Bool)] {
         func joinsWords(_ character: Character?) -> Bool {
             guard let character, character.isLetter || character.isNumber else { return false }
             // Han, kana, Thai, Lao, Khmer and Burmese are written without spaces, and Korean
@@ -490,14 +492,14 @@ final class OmlxConnectorServer {
                 }
             }
         }
-        var places: [(Range<String.Index>, isWholeWord: Bool)] = []
+        var places: [(range: Range<String.Index>, isWholeWord: Bool)] = []
         var start = text.startIndex
         while let found = text.range(of: label, options: .caseInsensitive, range: start..<text.endIndex) {
             let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
             let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
             let isPartOfAWord = joinsWords(before) && joinsWords(label.first)
                 || joinsWords(after) && joinsWords(label.last)
-            places.append((found, isWholeWord: !isPartOfAWord))
+            places.append((range: found, isWholeWord: !isPartOfAWord))
             start = text.index(after: found.lowerBound)
         }
         return places

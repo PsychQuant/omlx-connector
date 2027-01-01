@@ -27,7 +27,9 @@ extension LaunchSettings {
     /// policy that would move the session is declined, not warned about.
     static func managedGate(
         baseURL: String,
+        inherited: [String: Any],
         autoModeOptIn: Bool = autoModeOptIn(),
+        crossSession: Bool = false,
         paths: [URL] = managedScopePaths(),
         preferencePaths: [URL] = managedPreferencePaths()
     ) -> Result<String?, LaunchError> {
@@ -36,8 +38,9 @@ extension LaunchSettings {
         let unparseable = unparseableSettingsFiles(paths: paths) + unreadableManagedPreferences(paths: preferencePaths)
         if !unparseable.isEmpty {
             return .failure(.managedSettingsUncheckable(reason: """
-                \(unparseable.joined(separator: ", ")) could not be parsed here, though Claude \
-                Code's parser may accept it
+                \(unparseable.joined(separator: ", ")) may be read by Claude Code in another way \
+                than by this command. Look for a comma before a closing bracket, or an "env" \
+                that is not an object
                 """))
         }
         let repeated = managedDuplicateKeys(paths: paths)
@@ -48,12 +51,8 @@ extension LaunchSettings {
                 """))
         }
         let settings = loadManagedSettings(paths: paths, preferencePaths: preferencePaths)
-        // Claude Code runs the helper of the source that it selects, or, when they are merged, of
-        // any. `loadManagedSettings` selects, so the files are then looked at by themselves too.
-        let files = loadManagedSettings(paths: paths, preferencePaths: [])
-        let profiles = loadManagedSettings(paths: [], preferencePaths: preferencePaths)
-        let merged = [files, profiles].contains { $0["managedSourcesBehavior"] as? String == "merge" }
-        if settings["policyHelper"] != nil || merged && files["policyHelper"] != nil {
+        // Claude Code takes the helper from the selected source only, also when it merges them.
+        if settings["policyHelper"] != nil {
             return .failure(.managedSettingsUncheckable(reason: """
                 they name a policyHelper, a program whose output Claude Code uses as more managed \
                 settings, and this command does not run it
@@ -72,10 +71,11 @@ extension LaunchSettings {
         // The policy can name another address on this machine, and then that one is used.
         let host = bareHost(ofURL: env["ANTHROPIC_BASE_URL"] as? String ?? baseURL)
         // Measured: Claude Code goes by `no_proxy` where both are set, and this launch sets both.
-        let inForce = env["no_proxy"] ?? loopbackBypass(baseURL: baseURL, inherited: [:])["no_proxy"]
-        if !bypassCovers(inForce, host: host) { return .failure(.managedProxyRefused) }
+        let inForce = env["no_proxy"] ?? loopbackBypass(baseURL: baseURL, inherited: inherited)["no_proxy"] as Any
+        if !bypassCovers(inForce, host: host) { return .failure(.managedProxyRefused(host: host)) }
 
-        let conflicts = managedConflicts(managedSettings: settings, autoModeOptIn: autoModeOptIn)
+        let conflicts = managedConflicts(
+            managedSettings: settings, autoModeOptIn: autoModeOptIn, crossSession: crossSession)
         return .success(conflicts.isEmpty ? nil : managedConflictNotice(keys: conflicts))
     }
 
@@ -134,9 +134,9 @@ extension LaunchSettings {
         }
 
         // First-wins for everything but env: the MDM source is selected if it carries a
-        // policy key. (Under `managedSourcesBehavior: "merge"` both apply. Of the keys outside
-        // `env` the gate refuses only policyHelper, and looks for it in the files then as well;
-        // the others only produce notices.)
+        // policy key. (Under `managedSourcesBehavior: "merge"` both apply, except for
+        // policyHelper, the one key outside `env` that the gate refuses. The others only
+        // produce notices.)
         let controlKeys: Set<String> = ["managedSourcesBehavior", "wslInheritsWindowsSettings"]
         var effective = mdm.keys.contains { !controlKeys.contains($0) } ? mdm : files
 
@@ -153,7 +153,7 @@ extension LaunchSettings {
     static func unreadableManagedPreferences(paths: [URL] = managedPreferencePaths()) -> [String] {
         paths.compactMap { path in
             guard FileManager.default.fileExists(atPath: path.path) else { return nil }
-            return readPreferences(path) == nil ? path.path : nil
+            return readPreferences(path).map(hasReadableEnv) == true ? nil : path.path
         }
     }
 
