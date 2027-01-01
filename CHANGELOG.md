@@ -5,15 +5,14 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 ## Unreleased
 
-### Added
-
-- `local_translate` translates a text file page by page and writes an HTML file with the original
-  and the translation side by side. It marks pages that failed or were cut off, and numbers that
-  are missing in the translation. (#48)
-
 ### Changed
 
 - A message that names the address of oMLX leaves out the user, the password and the path. (#48)
+- The model name in a reply is the one that was asked for or one that oMLX lists. (#48)
+
+### Fixed
+
+- A call with file paths that is cancelled before its file is complete leaves no file. (#48)
 
 ## 0.4.1 (2027-01-01)
 

@@ -5,8 +5,8 @@ description: Use when about to process content that may not be safe to send to a
 
 # Delegating work to a local model
 
-You have `local_summarize`, `local_rewrite`, `local_classify`, `local_complete`,
-`local_translate` and `local_models` available. They run on a local model via oMLX: on this machine, or on another
+You have `local_summarize`, `local_rewrite`, `local_classify`, `local_complete`, and
+`local_models` available. They run on a local model via oMLX: on this machine, or on another
 Mac of the user's if they set that up. You cannot tell which, so do not promise that a text stays
 on this machine.
 
@@ -120,12 +120,6 @@ cap truncates the answer before it starts.
 **Prefer the specific tool over `local_complete`.** `local_summarize`,
 `local_rewrite`, and `local_classify` carry defaults tuned for their task, including
 instructions that stop the model from prefacing its answer with commentary.
-
-**`local_translate` is for documents.** It takes a text file and writes an HTML file with
-both languages side by side. It takes minutes for a long one. The reply lists the pages or
-parts that failed (`failed`), whose end is missing (`cut_off`) and whose numbers have to be compared
-(`check_numbers`): pass these on to the user. Check with `local_models` that the model is a
-general one, not one for OCR or speech, and name it.
 
 **`local_classify` returns your own category strings.** It matches the model's reply
 back onto the list you supplied: an exact match (after trimming surrounding punctuation,

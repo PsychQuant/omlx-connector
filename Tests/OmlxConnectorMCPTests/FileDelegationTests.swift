@@ -358,6 +358,77 @@ final class FileDelegationTests: XCTestCase {
         XCTAssertEqual(answer["raw_response"] as? String, "SECRET-RESULT alpha")
     }
 
+    // spectra-scenario: file-delegation / The caller cancels / while the file is written
+    func testACancelledCallLeavesNoFile() async throws {
+        let path = path("out.txt")
+        let error = await Task { () -> Error? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { try TextFile.write("text", to: path) } catch { return error }
+            return nil
+        }.value
+        XCTAssertTrue(error is CancellationError, "\(String(describing: error))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    // spectra-scenario: file-delegation / An answer names a model / a model name from the answer
+    func testOnlyAKnownModelNameIsPassedOn() async throws {
+        for (answered, expected) in [("SECRET sentence", "asked"), ("listed", "listed"), ("asked", "asked")] {
+            let server = try FakeHTTPServer { request in
+                request.path.contains("status")
+                    ? .init(status: 200, body: #"{"models":[{"id":"listed"}]}"#)
+                    : .init(
+                        status: 200,
+                        body: #"{"model":"\#(answered)","choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}"#)
+            }
+            defer { server.stop() }
+            let result = try await complete(port: server.port)
+            XCTAssertEqual(result, expected)
+        }
+    }
+
+    // spectra-scenario: file-delegation / An answer names a model / the list of models
+    func testTheListOfModelsIsAskedForOnceAndAgainAfterAnError() async throws {
+        final class Lists: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func next() -> Int { lock.withLock { count += 1; return count } }
+            var total: Int { lock.withLock { count } }
+        }
+        let lists = Lists()
+        let server = try FakeHTTPServer { request in
+            guard request.path.contains("status") else {
+                return .init(
+                    status: 200,
+                    body: #"{"model":"listed","choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}"#)
+            }
+            guard lists.next() > 1 else { return .init(status: 503, body: "") }
+            Thread.sleep(forTimeInterval: 0.2)  // Long enough for the other answers to arrive.
+            return .init(status: 200, body: #"{"models":[{"id":"listed"}]}"#)
+        }
+        defer { server.stop() }
+        let client = client(port: server.port)
+        let first = try await complete(client)
+        XCTAssertEqual(first, "asked")
+        let names = try await withThrowingTaskGroup(of: String.self) { group in
+            for _ in 0..<4 { group.addTask { try await self.complete(client) } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        XCTAssertEqual(names, Array(repeating: "listed", count: 4))
+        XCTAssertEqual(lists.total, 2)
+    }
+
+    private func client(port: UInt16) -> OmlxClient {
+        OmlxClient(baseURL: URL(string: "http://127.0.0.1:\(port)")!, timeout: 30, configuredModel: "asked")
+    }
+
+    private func complete(port: UInt16) async throws -> String { try await complete(client(port: port)) }
+
+    /// The name of the model in the result.
+    private func complete(_ client: OmlxClient) async throws -> String {
+        try await client.complete(
+            prompt: "x", system: nil, model: nil, maxTokens: 1, temperature: 0, thinking: false).model
+    }
+
     // spectra-scenario: file-delegation / The output path cannot be used / a disk that is full
     func testHalfAFileIsRemoved() throws {
         let output = path("half.txt")

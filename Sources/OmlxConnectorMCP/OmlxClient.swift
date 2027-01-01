@@ -375,17 +375,6 @@ actor OmlxClient: OmlxClienting {
     private let authToken: String?
     private let timeout: TimeInterval
 
-    /// The client of most tools, and the one of `local_translate`, which waits longer.
-    static func pair(
-        baseURL: URL, authToken: String?, environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> (OmlxClient, translation: OmlxClient) {
-        (
-            OmlxClient(
-                baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(environment: environment), authToken: authToken),
-            OmlxClient(baseURL: baseURL, timeout: Translation.timeout(environment), authToken: authToken)
-        )
-    }
-
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
     private var cachedFallbackModel: String?
     private var listedModels: Task<Set<String>, Error>?

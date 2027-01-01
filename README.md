@@ -18,7 +18,7 @@ The question that separates them is **who answers you**.
 
 | | **Usage 1** | **Usage 2** |
 |---|---|---|
-| How you start it | `omlx-claude` | the MCP server's six tools |
+| How you start it | `omlx-claude` | the MCP server's five tools |
 | **Who answers you** | **the local model** | **Claude** |
 | The local model is | the agent itself | a tool the agent calls |
 | Claude involved? | no | yes |
@@ -142,8 +142,7 @@ your categories. It holds no text, no category and no quote from an error.
 The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folders there are
 fine), because programs take settings from such files. On a disk without access rights, such as
 exFAT, others who use the disk can read the file. `local_classify` writes JSON with the
-category in it. `local_translate` writes an HTML page, and its reply also
-[counts and lists pages and parts](#translating-a-document). The other tools write the plain result.
+category in it; the other tools write the plain result.
 
 What this does not do:
 
@@ -160,7 +159,7 @@ What this does not do:
   look at that again: they could not write files then.
 
 The input has to be plain UTF-8 text of at most 10 MB. The whole text goes to the model in one
-request, so a long one can fail or be cut off. `local_translate` is the exception: it divides the text.
+request, so a long one can fail or be cut off.
 
 ## The loopback guarantee
 
@@ -332,44 +331,10 @@ model id that does not begin with `claude-`.
 | `local_rewrite` | Rewrite per an instruction — ASR cleanup, tone, formatting |
 | `local_classify` | Assign text to one of a set of categories |
 | `local_complete` | Arbitrary prompt; the escape hatch |
-| `local_translate` | Translate a text file, page by page, into an HTML file with both languages side by side |
 | `local_models` | List available models, context windows, and what is loaded |
 
 The first four take the text itself, or `input_path` and `output_path`: see
-[What stays on your machine](#what-stays-on-your-machine). `local_translate` takes paths only.
-
-### Translating a document
-
-`local_translate` takes a UTF-8 text or Markdown file, a new `.html` file and a language. For a
-PDF with a text layer, extract the text first; `pdftotext` (from Poppler) keeps the pages:
-
-```bash
-pdftotext paper.pdf paper.txt
-```
-
-Do not add `-layout` for a paper with two columns: it puts the two halves of a line next to
-each other, and the model gets broken sentences. For one column with many tables it helps.
-
-Then ask Claude to translate `paper.txt` into `paper.zh.html`, by path. The HTML file shows the
-original on the left and the translation on the right, page by page. It marks pages that
-failed, that were cut off, and numbers of the original that the translation does not have.
-Nobody has checked the translation: that is why the original is next to it.
-
-A long document takes long: 100 pages are about 20 minutes on a fast Mac. The tool reports its
-progress to a client that asks for it, as Claude Code does, so that the client does not give up.
-
-Claude gets the name of the task, the two paths, the size of the input, the numbers of pages
-and parts, which of them failed, were cut off or have numbers to check, the model, the time, and
-a fixed note on what to do with the file. It gets nothing of the text. An agent that goes
-looking can still learn a little from the lists, because it chooses `language`: look at that
-word when you approve the call. The page asks browsers not to translate it, because Chrome would
-send the text to Google.
-
-A page of more than 2,500 characters is sent in parts. After the first part that is translated,
-it sends up to four parts at a time, and allows each 10 minutes, or `OMLX_TIMEOUT` if that is
-longer. The file is written at the end: when the call is cancelled, there is none. One call
-takes at most 2,000 parts. Set `OMLX_MODEL`, or name a model: without either, the first loaded
-model is used, and that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
+[What stays on your machine](#what-stays-on-your-machine).
 
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
 test for deciding *when* work belongs on a local model rather than leaving it to
@@ -435,7 +400,7 @@ If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any other host is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
-| `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom. `local_translate` waits at least 600 |
+| `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |
 
 ### oMLX with an API key
