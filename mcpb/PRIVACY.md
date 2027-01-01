@@ -1,7 +1,8 @@
 # Privacy
 
-This server sends text to a model on your own machine and to nothing else. Whether the text
-has reached a cloud model by another way depends on how you hand it over.
+This server sends text to the oMLX server at the address you set, by default on your own
+machine, and to nothing else. Whether the text has reached a cloud model by another way
+depends on how you hand it over.
 
 ## Text in the conversation, and text in a file
 
@@ -43,10 +44,11 @@ check would refuse, the redirect is not followed and nothing is sent there.
 forward, or any other tunnel or proxy listening on this machine, the text goes on to the
 machine at the other end of it. This server cannot see past the local port. Setting up
 such a forward is the same decision as `OMLX_ALLOW_REMOTE=1`, made in your SSH
-configuration instead: use it only to reach a machine you control.
+configuration instead: use it only to reach a machine you control. The README says how:
+[Using an oMLX on another Mac you own](https://github.com/PsychQuant/omlx-connector#using-an-omlx-on-another-mac-you-own).
 
-If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named, over
-plain HTTP. The guarantee then becomes whatever that host and network provide. Only
+If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named,
+unencrypted unless the address starts with `https://`. An SSH forward encrypts it. The guarantee then becomes whatever that host and network provide. Only
 use it for a machine you control on a network you trust. The setting covers that host
 only: if it answers with a redirect, the redirect is followed to the same host or back to
 this machine, and refused to any other host.
