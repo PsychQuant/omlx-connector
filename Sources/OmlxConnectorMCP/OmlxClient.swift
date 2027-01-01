@@ -369,14 +369,26 @@ protocol OmlxClienting: Sendable {
 
 actor OmlxClient: OmlxClienting {
     private let baseURL: URL
-    private let session: URLSession
+    nonisolated let session: URLSession
     private let decoder = JSONDecoder()
     private let configuredModel: String?
     private let authToken: String?
     private let timeout: TimeInterval
 
+    /// The client of most tools, and the one of `local_translate`, which waits longer.
+    static func pair(
+        baseURL: URL, authToken: String?, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> (OmlxClient, translation: OmlxClient) {
+        (
+            OmlxClient(
+                baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(environment: environment), authToken: authToken),
+            OmlxClient(baseURL: baseURL, timeout: Translation.timeout(environment), authToken: authToken)
+        )
+    }
+
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
     private var cachedFallbackModel: String?
+    private var listedModels: Task<Set<String>, Error>?
 
     init(
         baseURL: URL,
@@ -458,7 +470,8 @@ actor OmlxClient: OmlxClienting {
         return CompletionResult(
             text: text,
             reasoning: choice.message.reasoning_content,
-            model: Self.servedModel(reported: decoded.model, requested: resolvedModel),
+            model: await knownModel(
+                Self.servedModel(reported: decoded.model, requested: resolvedModel), requested: resolvedModel),
             finishReason: choice.finish_reason,
             completionTokens: decoded.usage?.completion_tokens,
             elapsedSeconds: decoded.usage?.total_time
@@ -482,6 +495,21 @@ actor OmlxClient: OmlxClienting {
             return requested
         }
         return reported
+    }
+
+    /// The name goes into the reply, which a cloud model reads. So it has to be one that was
+    /// asked for or that the server lists: an answer is made from the text and could hold any.
+    private func knownModel(_ reported: String, requested: String) async -> String {
+        guard reported != requested else { return requested }
+        // The request itself is kept, so answers that arrive together share one. A list that
+        // could not be read is not kept.
+        let list = listedModels ?? Task { Set(try await listModels().map(\.id)) }
+        listedModels = list
+        guard let listed = try? await list.value else {
+            if listedModels == list { listedModels = nil }
+            return requested
+        }
+        return listed.contains(reported) ? reported : requested
     }
 
     private func resolveModel(explicit: String?) async throws -> String {
@@ -531,7 +559,7 @@ actor OmlxClient: OmlxClienting {
                 throw OmlxError.timedOut(
                     baseURL: OmlxConfig.displayAddress(baseURL), seconds: timeout)
             case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
-                throw OmlxError.serverUnreachable(baseURL: baseURL.absoluteString)
+                throw OmlxError.serverUnreachable(baseURL: OmlxConfig.displayAddress(baseURL))
             default:
                 throw urlError
             }

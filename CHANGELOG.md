@@ -3,6 +3,18 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Added
+
+- `local_translate` translates a text file page by page and writes an HTML file with the original
+  and the translation side by side. It marks pages that failed or were cut off, and numbers that
+  are missing in the translation. (#48)
+
+### Changed
+
+- A message that names the address of oMLX leaves out the user, the password and the path. (#48)
+
 ## 0.4.1 (2027-01-01)
 
 ### Changed

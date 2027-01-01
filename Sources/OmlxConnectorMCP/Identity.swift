@@ -49,6 +49,7 @@ enum MCPIdentity {
           OMLX_MODEL        Default model id. If unset, the server picks the first
                             model reported by /v1/models at call time.
           OMLX_TIMEOUT      Per-request timeout in seconds (default: \(Int(OmlxConfig.defaultTimeout))).
+                            local_translate waits at least 600.
                             Cold-starting a large model can take 30s or more.
         """
     }

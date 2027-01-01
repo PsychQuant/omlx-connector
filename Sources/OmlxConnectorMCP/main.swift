@@ -29,15 +29,14 @@ do {
     exit(2)
 }
 
-let client = OmlxClient(
-    baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(), authToken: authToken)
+let (client, translationClient) = OmlxClient.pair(baseURL: baseURL, authToken: authToken)
 
 if arguments.contains("--ping") {
     do {
         let models = try await client.listModels()
         let loaded = models.filter(\.loaded).map(\.id)
         print("\(MCPIdentity.name) \(AppVersion.current)")
-        print("server:  \(baseURL.absoluteString) — reachable")
+        print("server:  \(OmlxConfig.displayAddress(baseURL)) — reachable")
         print("models:  \(models.count) available")
         // Server-authored ids go through the terminal sanitizer; this line is the one place
         // that can tell a structural newline from one inside an id (hand-checked call site).
@@ -57,8 +56,8 @@ if arguments.contains("--ping") {
 // Banner goes to stderr so it cannot corrupt the stdio JSON-RPC stream.
 if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
     FileHandle.standardError.write(
-        Data("\(MCPIdentity.name) \(AppVersion.current) → \(baseURL.absoluteString)\n".utf8))
+        Data("\(MCPIdentity.name) \(AppVersion.current) → \(OmlxConfig.displayAddress(baseURL))\n".utf8))
 }
 
-let server = await OmlxConnectorServer(client: client)
+let server = await OmlxConnectorServer(client: client, translationClient: translationClient)
 try await server.run()

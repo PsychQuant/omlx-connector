@@ -109,13 +109,16 @@ enum TextFile {
         return [UInt64(bitPattern: Int64(status.st_dev)), status.st_ino]
     }
 
-    /// Creates the file, readable for the user only, and never replaces one.
+    /// Creates the file, readable for the user only, and never replaces one. A call that is
+    /// cancelled before the file is complete leaves none.
     static func write(_ text: String, to path: String) throws {
         try checkOutput(path)  // Again: minutes have passed.
+        try Task.checkCancellation()
         let descriptor = try create(path)
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         do {
             try handle.write(contentsOf: Data(text.utf8))
+            try Task.checkCancellation()
             try handle.close()
         } catch {
             // This call created it, and half a result looks like a whole one. A folder can
@@ -123,6 +126,7 @@ enum TextFile {
             ftruncate(descriptor, 0)
             try? handle.close()
             let rest = unlink(path) == 0 ? "was removed" : "is empty now"
+            if error is CancellationError { throw error }
             throw ToolError.invalidParameter(
                 "output_path: could not be written completely, and \(rest): \(sanitizeErrorMessage(path))")
         }
