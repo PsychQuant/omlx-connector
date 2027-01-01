@@ -83,9 +83,7 @@ case .newerThanVerified(let notice), .unreadable(let notice):
 // `managedConflicts` exist.
 //
 // It sits here, ahead of the preflight, because it is a fact about argv and owes nothing to
-// whether the server answers. That also makes it checkable by hand without a running oMLX,
-// which matters more than usual: nothing in this file has a unit test, and a mutation here
-// leaves the whole suite green.
+// whether the server answers.
 //
 // A --settings of their own replaces ours, and then this launch turns nothing off.
 if !LaunchSettings.autoModeOptIn(),
@@ -211,9 +209,11 @@ case .refuse(let error):
 }
 
 // oMLX makes requests of its own before it starts Claude Code, with the key.
-let bypass = LaunchSettings.loopbackBypass(
+for (key, bypass) in LaunchSettings.loopbackBypass(
     baseURL: probeURL, inherited: LaunchSettings.inheritedEnv(userEnv: userEnv))
-for key in LaunchSettings.proxyBypassKeys { setenv(key, bypass, 1) }
+{
+    setenv(key, bypass, 1)
+}
 
 // exec, not spawn: this process should disappear, leaving Claude Code owning the
 // terminal, the signals and the exit status.

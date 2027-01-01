@@ -76,8 +76,10 @@ What the layer adds:
   Your own config is never modified. **One scope still beats it:** managed (MDM/policy)
   settings outrank command-line arguments, and cannot be overridden. Those files are read
   separately from every other scope: a policy `ANTHROPIC_BASE_URL` off this machine, a
-  policy turning on a cloud provider switch, or a policy file that cannot be read the way
-  Claude Code reads it makes the launch refuse, and other policy keys are named at launch.
+  cloud provider switch turned on, a `no_proxy` without the server's address, a
+  `policyHelper`, or a policy file that cannot be read the way Claude Code reads it makes the
+  launch refuse. Of the other policy keys, those that this launch or oMLX sets are named at
+  launch. The rest are not, including telemetry that exports the conversation.
 - **Auto mode off, because the premise changed.** Auto mode is Claude Code's built-in
   starting mode on Pro, Max and Team plans (Claude Code 2.1.228 and later; 2.1.233 on native
   Windows), and in it a classifier reviews each action instead of you — a trade calibrated
@@ -88,7 +90,12 @@ What the layer adds:
   `--permission-mode auto` and you are told it was overridden rather than left to find
   out. `OMLX_ALLOW_AUTO_MODE=1` — exactly `1` — keeps auto mode. Note the claim's size:
   the launch *asserts* auto mode off. Managed policy outranks `--settings`, and a
-  `--settings` of your own is parsed after ours ([#10](https://github.com/PsychQuant/omlx-connector/issues/10)).
+  `--settings` of your own replaces ours ([#10](https://github.com/PsychQuant/omlx-connector/issues/10)).
+- **Your own `--settings` has to be complete.** Next to `env` it may hold only what this launch
+  sets itself, such as `disableAutoMode`, and it has to set the
+  address, each cloud provider switch to `"0"`, and `NO_PROXY` and `no_proxy` with the server's
+  address. Otherwise the launch refuses and prints what is missing. Put other settings in your
+  user or project settings.
 - **More than the endpoint.** `API_TIMEOUT_MS` is in the override too, and it is not
   decoration: the launcher sets it to 3,000,000 because a cold model load alone can
   outlast a normal timeout, and a settings file that shadows it aborts inference
@@ -163,10 +170,13 @@ This server exists so that content stays on this machine. If 'api.example.com' i
 machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
 
 $ OMLX_URL=http://api.example.com:8000 omlx-claude
-omlx-claude: Refusing to run a session against non-loopback host 'api.example.com'.
-This command exists so that content stays on this machine, and the address resolved
-here is asserted into ANTHROPIC_BASE_URL above every settings file you write — so the
-whole session, and the API token, would go there.
+omlx-claude: Refusing to run a session against non-loopback host 'api.example.com' (http://api.example.com:8000).
+This command exists so that content stays on this machine, and the
+address resolved here is asserted into ANTHROPIC_BASE_URL above every
+settings file you write — so the whole session, and the API token, would
+go there.
+If 'api.example.com' is a machine you own and you intend that, set
+OMLX_ALLOW_REMOTE=1.
 ```
 
 This is enforced in code rather than promised in documentation, because a privacy

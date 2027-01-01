@@ -51,10 +51,18 @@ final class ManagedSourcesTests: XCTestCase {
                        .failure(.managedBaseURLRefused(host: "gw.corp")))
         XCTAssertEqual(try gate(#"{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}"#),
                        .failure(.managedProviderRefused(keys: ["CLAUDE_CODE_USE_VERTEX"])))
-        for text in [#"{"policyHelper":{"path":"/x"}}"#, #"{"n":1e400}"#, #"{"env":{},"env":{}}"#] {
+        for text in [#"{"policyHelper":{"path":"/x"}}"#, #"{"n":1e400}"#, #"{"env":{},"env":{}}"#, #"{"env":{},}"#] {
             guard case .failure(.managedSettingsUncheckable) = try gate(text) else {
                 XCTFail("\(text) cannot be vouched for"); continue
             }
+        }
+        guard case .failure(.managedBaseURLUnusable) = try gate(#"{"env":{"ANTHROPIC_BASE_URL":1}}"#) else {
+            return XCTFail("an address that cannot be judged")
+        }
+        let unreadable = dir.appendingPathComponent("bad.plist")
+        try Data("not a plist".utf8).write(to: unreadable)
+        guard case .failure(.managedSettingsUncheckable) = try gate("{}", prefs: [unreadable]) else {
+            return XCTFail("a profile that cannot be read")
         }
         guard case .success(let notice?) = try gate(#"{"env":{"API_TIMEOUT_MS":"1"}}"#) else {
             return XCTFail("a key that cannot move the session is named")
@@ -62,16 +70,39 @@ final class ManagedSourcesTests: XCTestCase {
         XCTAssertTrue(notice.contains("API_TIMEOUT_MS"))
     }
 
+    func testAPolicyHelperCountsWhereClaudeCodeWouldRunIt() throws {
+        func refused(_ file: String, _ profile: [String: Any]) throws -> Bool {
+            guard case .failure(.managedSettingsUncheckable) =
+                try gate(file, prefs: [plist("p.plist", profile)]) else { return false }
+            return true
+        }
+        let helper = #"{"policyHelper":{"path":"/x"}}"#
+        XCTAssertTrue(try refused("{}", ["policyHelper": ["path": "/x"]]))
+        XCTAssertFalse(try refused(helper, ["model": "x"]), "the profile is selected, and the file is skipped")
+        XCTAssertTrue(try refused(helper, ["model": "x", "managedSourcesBehavior": "merge"]))
+    }
+
     func testAManagedProxyExemptionHasToCoverTheServer() throws {
         // Round 8: managed settings win over the exemption that this launch sets.
-        XCTAssertEqual(try gate(#"{"env":{"HTTP_PROXY":"http://p:1","NO_PROXY":".corp","no_proxy":".corp"}}"#),
-                       .failure(.managedProxyRefused(keys: ["NO_PROXY", "no_proxy"])))
-        XCTAssertEqual(try gate(#"{"env":{"HTTP_PROXY":"http://p:1","NO_PROXY":"localhost, 127.0.0.1"}}"#), .success(nil))
-        XCTAssertEqual(try gate(#"{"env":{"HTTP_PROXY":"http://p:1"}}"#), .success(nil), "ours stands then")
-        XCTAssertEqual(try gate(#"{"env":{"NO_PROXY":"127.0.0.1"}}"#, baseURL: "http://[::1]:8000"),
-                       .failure(.managedProxyRefused(keys: ["NO_PROXY"])))
+        func refused(_ env: String, baseURL: String = "http://127.0.0.1:8000") throws -> Bool {
+            try gate(#"{"env":{"HTTP_PROXY":"http://p:1",\#(env)}}"#, baseURL: baseURL) == .failure(.managedProxyRefused)
+        }
+        XCTAssertTrue(try refused(#""no_proxy":".corp""#))
+        XCTAssertTrue(try refused(#""no_proxy":"""#))
+        XCTAssertTrue(try refused(#""no_proxy":"127.0.0.1""#, baseURL: "http://[::1]:8000"))
+        XCTAssertTrue(try refused(#""ANTHROPIC_BASE_URL":"http://127.0.0.2:9""#),
+                      "ours exempts the address that was checked, not the one the policy names")
+        XCTAssertTrue(try refused(#""ANTHROPIC_BASE_URL":"http://localhost:9","no_proxy":"127.0.0.1""#))
+        for covered in ["localhost, 127.0.0.1", "LOCALHOST 127.0.0.1 .corp", ".corp,*"] {
+            XCTAssertFalse(try refused(#""no_proxy":"\#(covered)""#), covered)
+        }
+        XCTAssertFalse(try refused(#""no_proxy":"LocalHost""#, baseURL: "http://localhost:8000"))
+        XCTAssertFalse(try refused(#""NO_PROXY":".corp""#), "ours is the no_proxy that counts")
+        guard case .failure(.managedSettingsUncheckable) = try gate(
+            #"{"env":{"no_proxy":"127.0.0.1","no_proxy":".corp"}}"#)
+        else { return XCTFail("a repeated exemption is read differently by the two parsers") }
         let profile = try plist("p.plist", ["env": ["no_proxy": "10.0.0.0/8"]])
-        XCTAssertEqual(try gate("{}", prefs: [profile]), .failure(.managedProxyRefused(keys: ["no_proxy"])))
+        XCTAssertEqual(try gate("{}", prefs: [profile]), .failure(.managedProxyRefused))
     }
 
     private func load(prefs: [URL] = []) -> [String: Any] {

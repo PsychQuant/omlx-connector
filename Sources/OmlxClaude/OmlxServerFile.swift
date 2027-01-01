@@ -58,10 +58,11 @@ extension ProbeTarget {
 
         // oMLX logs an OSError and carries on with its defaults; so does this.
         guard let data = try? Data(contentsOf: path) else { return .absent }
-        guard let text = String(data: data, encoding: .utf8) else {
+        guard String(data: data, encoding: .utf8) != nil else {
             return .uncheckable(path: path.path, reason: "it is not UTF-8")
         }
-        return parseOmlxServerFile(text, path: path.path)
+        // Not that string: it has lost the byte order mark.
+        return parseOmlxServerFile(String(decoding: data, as: UTF8.self), path: path.path)
     }
 
     /// `ServerSettings.from_dict`, for the two keys that decide the address.
@@ -74,9 +75,7 @@ extension ProbeTarget {
             return uncheckable("it could not be parsed here, though Python's json may accept it")
         }
         // The other way round: these parse here and not in Python, where oMLX then uses its defaults.
-        let outsideStrings = text.replacingOccurrences(
-            of: #""(\\.|[^"\\])*""#, with: "0", options: .regularExpression)
-        if text.hasPrefix("\u{FEFF}") || outsideStrings.range(of: #",\s*[}\]]"#, options: .regularExpression) != nil {
+        if text.hasPrefix("\u{FEFF}") || LaunchSettings.hasTrailingComma(text) {
             return uncheckable("it has a byte order mark or a comma before a closing bracket, which Python refuses")
         }
         let addressKeys: Set<String> = ["server", "host", "bind_address", "port", "tls", "enabled"]

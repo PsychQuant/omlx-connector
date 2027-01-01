@@ -66,7 +66,7 @@ chmod +x "$WORK/net/curl"
 download() {
     fresh
     env -i HOME="$WORK/home" PATH="$WORK/net:/usr/bin:/bin" ANSWER="$2" \
-        bash "$WORK/plugin/bin/fetch-release-binary.sh" omlx-claude 9.9.9 > /dev/null 2> "$WORK/err"
+        bash "$WORK/plugin/bin/fetch-release-binary.sh" omlx-claude "${WANTED-9.9.9}" > /dev/null 2> "$WORK/err"
     local installed=no; [ -x "$WORK/home/bin/omlx-claude" ] && installed=yes
     if [ "$installed" = "$3" ]; then PASSED=$((PASSED + 1)); else
         FAILED=$((FAILED + 1)); echo "  FAIL — $1: $(cat "$WORK/err")"; fi
@@ -74,6 +74,8 @@ download() {
 download "the program that was asked for is installed" "omlx-claude 9.9.9" yes
 download "our other program is refused" "OmlxConnectorMCP 9.9.9" no
 download "another version is refused" "omlx-claude 9.9.8" no
+WANTED="" download "a program without a version is refused" "omlx-claude " no
+WANTED="" download "the newest release is installed when no version is asked for" "omlx-claude 9.9.8" yes
 
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 10 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 12 ]

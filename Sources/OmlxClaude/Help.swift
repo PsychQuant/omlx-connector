@@ -106,9 +106,10 @@ enum LauncherIdentity {
         One scope beats --settings: managed (MDM / policy) settings, which this command
         cannot override. It refuses to launch when policy sets ANTHROPIC_BASE_URL off
         this machine, turns on a cloud provider switch (CLAUDE_CODE_USE_BEDROCK and its
-        siblings, which this launch otherwise asserts off), sets a NO_PROXY without the
+        siblings, which this launch otherwise asserts off), sets a no_proxy without the
         server's address, names a policyHelper, or cannot be read the way Claude Code
-        reads it. Other keys policy sets are named at launch. Read here:
+        reads it. Of its other keys, those this launch or oMLX sets are named at launch.
+        The rest are not, telemetry that exports the conversation included. Read here:
         managed-settings.json, managed-settings.d/*.json and the com.anthropic.claudecode
         MDM profile. Not readable here: server-managed settings from the claude.ai
         console — Claude Code's documentation says it skips them when ANTHROPIC_BASE_URL
@@ -128,7 +129,9 @@ enum LauncherIdentity {
         goes: ANTHROPIC_BASE_URL on this machine, each provider switch to "0", and NO_PROXY
         and no_proxy with the server's address. If one is missing, this launch refuses and
         prints what to add. Claude Code would otherwise take it from your other settings,
-        where it can name another machine. See issue #10.
+        where it can name another machine. Next to "env" it may hold only what this launch
+        sets itself: Claude Code skips the whole file when it does not accept a value. Put
+        other settings in your user or project settings. See issue #10.
 
         ON CLAUDE_CODE_DISABLE_1M_CONTEXT
         This launch sets it, and you should not read that as bounding your context.

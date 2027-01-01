@@ -122,7 +122,7 @@ chmod +x "$SCRATCH/$BINARY_NAME" || give_up "could not make the download executa
 REPORTED=$("$SCRATCH/$BINARY_NAME" --version 2>/dev/null)
 ACTUAL_VERSION=${REPORTED##* }
 # The signature says who built it, not what it is: our other program passes as well.
-[[ "$REPORTED" == "$BINARY_NAME ${DESIRED_VERSION:-$ACTUAL_VERSION}" ]] \
+[[ "$REPORTED" == "$BINARY_NAME ${DESIRED_VERSION:-$ACTUAL_VERSION}" && "$ACTUAL_VERSION" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] \
     || give_up "release v${DESIRED_VERSION:-latest} holds '${REPORTED:-a program that does not answer}' under this name"
 
 # Same filesystem, so this is atomic — the binary is never half-written. Every step is

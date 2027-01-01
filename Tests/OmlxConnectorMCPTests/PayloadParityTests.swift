@@ -53,10 +53,11 @@ final class PayloadParityTests: XCTestCase {
             let e = env(inherited: inherited)
             return [e["NO_PROXY"], e["no_proxy"]]
         }
-        let extended = "corp.internal, localhost,127.0.0.1,::1"
+        let extended = "corp.internal,localhost,127.0.0.1,::1"
         XCTAssertEqual(both(["NO_PROXY": "corp.internal, localhost"]), [extended, extended],
                        "one spelling must not hide what the other exempts")
-        XCTAssertEqual(both(["NO_PROXY": "a", "no_proxy": "b"]), Array(repeating: "b,127.0.0.1,localhost,::1", count: 2))
+        XCTAssertEqual(both(["NO_PROXY": "a", "no_proxy": "b"]), ["a,127.0.0.1,localhost,::1", "b,127.0.0.1,localhost,::1"])
+        XCTAssertEqual(both(["NO_PROXY": "*", "no_proxy": "b"]), ["*", "b,127.0.0.1,localhost,::1"])
         XCTAssertEqual(both(["NO_PROXY": "a", "no_proxy": " "]), Array(repeating: "a,127.0.0.1,localhost,::1", count: 2))
         XCTAssertEqual(both(["NO_PROXY": "*"]), ["*", "*"], "curl knows the star only when it stands alone")
     }
@@ -107,6 +108,7 @@ final class PayloadParityTests: XCTestCase {
         // a switch in the inherited environment would win. Both are removed before the exec.
         let removed = LaunchSettings.environmentKeysToRemove
         XCTAssertTrue(removed.contains("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"))
+        XCTAssertTrue(removed.contains("ANTHROPIC_UNIX_SOCKET"), "it takes every request off the base URL")
         for key in LaunchSettings.providerSwitches { XCTAssertTrue(removed.contains(key), key) }
     }
 

@@ -640,17 +640,41 @@ final class ForwardedSettingsTests: XCTestCase {
         // does not know all of. So it is refused, whatever those files hold.
         let all = ["ANTHROPIC_BASE_URL"] + LaunchSettings.providerSwitches + LaunchSettings.proxyBypassKeys
         XCTAssertEqual(missing(verdict(["--settings", "{}"])), all)
-        XCTAssertEqual(missing(verdict(["--settings", #"{"statusLine":{"type":"command"}}"#])), all)
         XCTAssertEqual(verdict(["--settings", complete()]), .displaces(value: complete()))
         for key in all { XCTAssertEqual(missing(verdict(["--settings", complete([key: nil])])), [key]) }
     }
 
     func testTheProxyExemptionHasToNameTheAddressInUse() {
-        XCTAssertEqual(missing(verdict(["--settings", complete(["no_proxy": ".corp"])])), ["no_proxy"])
+        for value in [".corp", "127.0.0.0/8"] {
+            XCTAssertEqual(missing(verdict(["--settings", complete(["no_proxy": value])])), ["no_proxy"], value)
+        }
         XCTAssertEqual(missing(verdict(["--settings", complete(baseURL: "http://127.0.0.2:8000")])),
                        ["NO_PROXY", "no_proxy"])
         let star = complete(["NO_PROXY": "*", "no_proxy": " a.b , 127.0.0.1"])
         XCTAssertEqual(verdict(["--settings", star]), .displaces(value: star))
+    }
+
+    func testNothingButEnvIsAccepted() {
+        for (entry, accepted) in [
+            (#""disableAutoMode":"disable""#, true), (#""disableAutoMode":1"#, false), (#""$schema":"x""#, true),
+            (#""useAutoModeDuringPlan":false"#, true), (#""useAutoModeDuringPlan":0"#, false),
+        ] {
+            let text = String(complete().dropLast()) + ",\(entry)}"
+            XCTAssertEqual(verdict(["--settings", text]) == .displaces(value: text), accepted,
+                           "\(entry): measured, 0 for false made Claude Code skip the file")
+        }
+        let extra = String(complete().dropLast()) + #","cleanupPeriodDays":"30"}"#
+        guard case .refuseUnusable(let reason) = verdict(["--settings", extra]) else {
+            return XCTFail("Claude Code skips the whole file for one value it does not accept")
+        }
+        XCTAssertTrue(reason.contains("cleanupPeriodDays"))
+    }
+
+    func testATrailingCommaIsRefused() {
+        let text = String(complete().dropLast()) + ",}"
+        guard case .refuseUnusable = verdict(["--settings", text]) else {
+            return XCTFail("this parser accepts it and Claude Code does not")
+        }
     }
 
     func testWhatTheRefusalSuggestsIsAccepted() throws {
@@ -809,7 +833,8 @@ final class ForwardedSettingsTests: XCTestCase {
         // unnamed in the warning. Assert that coupling holds.
         let notice = LaunchSettings.forwardedSettingsNotice(value: "{}")
         for key in LaunchSettings.overrideKeyNames {
-            XCTAssertTrue(notice.contains(key), "notice should name \(key)")
+            XCTAssertEqual(notice.contains(key), !LaunchSettings.forwardedKeysRequired.contains(key),
+                           "\(key): named when it is lost, not when the file had to set it")
         }
         XCTAssertTrue(notice.contains("disableAutoMode"),
                       "the non-env key is the one a hand-written list would forget")
@@ -828,7 +853,7 @@ extension ForwardedSettingsTests {
                            "the spliced-tail bug: an opening ending in a pronoun ran into the tail")
             XCTAssertTrue(notice.contains("Claude Code reads only the last one"),
                           "every form must state why theirs wins")
-            XCTAssertTrue(notice.contains("replaces this launch's entire override"),
+            XCTAssertTrue(notice.contains("replaces this launch's own"),
                           "every form must state that it is a replacement, not a merge")
         }
     }

@@ -164,6 +164,8 @@ enum ProbeTarget {
                 return .failure(.unusableAddress(detail: "'\(rawHost)' is not a valid host."))
             }
             components.host = "[\(bare)]"
+        } else if bare != rawHost {
+            return .failure(.unusableAddress(detail: "'\(rawHost)': brackets are for IPv6 addresses."))
         }
 
         // The opt-in covers `.remote` and deliberately does not cover `.nonCanonical`. An

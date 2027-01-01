@@ -71,8 +71,8 @@ part. Keys we can determine independently are re-asserted through `--settings` (
 CLI argument, so it outranks the user's `settings.json` — that is the whole
 mechanism against [#2715](https://github.com/jundot/omlx/issues/2715)). **It does not
 outrank managed/MDM policy settings**, which sit above command-line arguments. So
-`LaunchSettings.managedGate` refuses a policy that could move the session and names the other
-keys it sets. Managed settings are read **separately from every other scope** — merging them made the promise
+`LaunchSettings.managedGate` refuses a policy that could move the session, and names those of its
+other keys that this launch or oMLX sets. Managed settings are read **separately from every other scope** — merging them made the promise
 unkeepable, because a merged key cannot be attributed and `ANTHROPIC_BASE_URL` is one we
 normally win. Any text claiming `--settings` "outranks everything" is wrong; five such
 claims had to be corrected at once, and the warning they described did not exist for a
@@ -86,6 +86,8 @@ Claude Code takes from its other settings. Two rounds of review each found a pla
 launcher did not read (the project's files, then `CLAUDE_CONFIG_DIR` and the root of the
 repository), so it stopped looking: `forwardedSettingsVerdict` refuses settings that do not set
 the address, the provider switches and the proxy exemption. Do not go back to reading more files.
+It also refuses anything next to `env` but `$schema` and what this launch writes itself: Claude Code 2.1.358 skips the whole file for one value of
+the wrong type there, and then the session goes where the user's settings say (measured).
 
 There is now a third category, added by #11: keys we set **on the operator's behalf** —
 defaults that are right because a local model is driving, which the operator can take back
@@ -591,8 +593,8 @@ fail whenever no oMLX server happened to be up.
 **The wiring in `main.swift` is tested only from outside.** It execs, so it has no unit test, and
 for a long time deleting a call there left the whole suite green. `scripts/tests/launcher.test.sh`
 now runs the real binary with a stand-in for `omlx`; add a case there with every call you add, and
-take the call out once to see the case fail. **The managed-policy guards are the exception**: their
-paths belong to root, so no test reaches those calls. Check them by hand.
+take the call out once to see the case fail. The managed-policy guards are tested there too: their
+paths belong to root, so a debug build takes the folder from `OMLX_CLAUDE_TEST_MANAGED_DIR`.
 
 **Shrink what has to be checked by hand rather than only warning about it.** When the whole
 product of a path through `main.swift` is *text* — a notice, a refusal, an explanation — the
@@ -609,7 +611,7 @@ harmless, the claim the defect — and they are exactly what a string-returning 
 made to fail on.
 
 What is left in `main.swift` afterwards is a condition and a call, which is the smallest
-thing a hand-check has to cover. For the managed guards the hand-check is still owed; it is just cheaper.
+thing a test of the whole binary has to cover. Only a real MDM profile has not been tried.
 
 ### Write the test so it can fail
 

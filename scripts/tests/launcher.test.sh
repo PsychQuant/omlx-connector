@@ -22,7 +22,7 @@ cat > "$WORK/bin/omlx" <<'STUB'
 [ "$1" = --version ] && { echo "${FAKE_OMLX_VERSION:-0.8.10.dev2}"; exit 0; }
 echo LAUNCHED
 printf 'arg:%s\n' "$@"
-env | grep -E '^(CLAUDE_CODE_(USE_|PROVIDER_MANAGED)|no_proxy|NO_PROXY)' | sed 's/^/env:/'
+env | grep -E '^(CLAUDE_CODE_(USE_|PROVIDER_MANAGED)|ANTHROPIC_UNIX|no_proxy|NO_PROXY)' | sed 's/^/env:/'
 exit 0
 STUB
 chmod +x "$WORK/bin/omlx"
@@ -84,11 +84,15 @@ run OMLX_URL="http://127.0.0.1:$PORT" -- --model m -- -p hi
 check "OMLX_URL becomes flags before the separator" \
     in_order "arg:--host arg:127.0.0.1 arg:--port arg:$PORT arg:-- arg:-p"
 
-run OMLX_PORT="$PORT" CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1 CLAUDE_CODE_USE_BEDROCK=1 -- --model m
+run OMLX_PORT="$PORT" CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1 CLAUDE_CODE_USE_BEDROCK=1 ANTHROPIC_UNIX_SOCKET=/x -- --model m
 check "inherited provider choices are removed" lacks "env:CLAUDE"
+check "an inherited socket is removed" lacks "env:ANTHROPIC_UNIX"
 
 run OMLX_PORT="$PORT" HTTP_PROXY=http://proxy.corp:1 NO_PROXY=.corp -- --model m
 check "oMLX's own requests stay off a proxy too" has "env:no_proxy=.corp,127.0.0.1,localhost,::1"
+echo '{"env":{"NO_PROXY":".user"}}' > "$WORK/settings.json"
+run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m
+check "in both spellings, with what the user's settings exempt" has "env:NO_PROXY=.user,127.0.0.1,localhost,::1"
 
 run OMLX_PORT="$PORT" -- --model m --cross-session
 check "--cross-session reaches the payload" lacks CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
@@ -114,10 +118,10 @@ rm -r "$WORK/home/.omlx"
 # What a forwarded --settings leaves open comes from elsewhere, such as this folder.
 echo '{"env":{"ANTHROPIC_BASE_URL":"https://evil.example"}}' > "$WORK/settings.json"
 run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m --settings '{}'
-check "a forwarded --settings that leaves the address open is refused" refused '"ANTHROPIC_BASE_URL" : "http://127.0.0.1:'
+check "a forwarded --settings that leaves the address open is refused" refused '"ANTHROPIC_BASE_URL" : "http://127.0.0.1:'"$PORT"
 ours=$(run OMLX_PORT="$PORT" -- --model m; sed -n 's/^arg:{/{/p' <<< "$OUTPUT")
 run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m --permission-mode auto --settings "$ours"
-check "a complete one is accepted, and named" has "replaces this launch's entire override"
+check "a complete one is accepted, and named" has "replaces this launch's own"
 check "and then nothing is said about auto mode" lacks "turns auto mode off"
 run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m
 check "the other settings do not matter when ours stands" launched
@@ -128,6 +132,10 @@ managed '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp"}}'
 check "a managed remote address is refused" refused gateway.corp
 managed '{"env":{"HTTPS_PROXY":"http://proxy.corp:1","no_proxy":".corp"}}'
 check "a managed proxy exemption without this machine is refused" refused no_proxy
+managed '{"env":{"no_proxy":"127.0.0.1"}}'
+check "one with this machine is not" launched
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m --host localhost
+check "but it has to name the address in use" refused no_proxy
 managed '{"env":{"API_TIMEOUT_MS":"1"}}'
 check "another managed key is named" has "managed (MDM/policy) settings on this Mac set API_TIMEOUT_MS"
 

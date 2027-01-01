@@ -450,16 +450,24 @@ final class OmlxConnectorServer {
             { $0 }, { $0.trimmingCharacters(in: decoration) }, { $0.trimmingCharacters(in: decoration).lowercased() },
         ]
         for reading in readings where !reading(reply).isEmpty {
-            if let exact = categories.first(where: { reading($0) == reading(reply) }) { return exact }
+            // Two labels that only this reading makes equal, such as "yes" and "yes!", are told
+            // apart below.
+            let fitting = categories.filter { reading($0) == reading(reply) }
+            if let exact = fitting.first, Set(fitting).count == 1 { return exact }
         }
 
         // A label counts only as a whole word: "I cannot say" does not name the label "no". And
         // it counts only where it is not part of a longer label: "bug report" does not name "bug",
-        // and "valid, not invalid" names both of its labels.
-        let found = categories.map { (label: $0, places: placesOfWholeLabel($0, in: raw)) }
+        // and "valid, not invalid" names both of its labels. "Feature requests" does not name
+        // "feature" either, so the longer label need not be a whole word.
+        let found = categories.map { (label: $0, places: places(of: $0, in: raw)) }
         let named = found.filter { candidate in
-            candidate.places.contains { place in
-                !found.contains { $0.places.contains { $0 != place && $0.contains(place.lowerBound) && $0.upperBound >= place.upperBound } }
+            candidate.places.contains { place, isWholeWord in
+                isWholeWord && !found.contains {
+                    $0.places.contains { longer, _ in
+                        longer != place && longer.contains(place.lowerBound) && longer.upperBound >= place.upperBound
+                    }
+                }
             }
         }.map(\.label)
         if Set(named.map { $0.lowercased() }).count == 1 {
@@ -468,12 +476,12 @@ final class OmlxConnectorServer {
         return nil
     }
 
-    private static func placesOfWholeLabel(_ label: String, in text: String) -> [Range<String.Index>] {
+    private static func places(of label: String, in text: String) -> [(Range<String.Index>, isWholeWord: Bool)] {
         func joinsWords(_ character: Character?) -> Bool {
             guard let character, character.isLetter || character.isNumber else { return false }
             // Han, kana, Thai, Lao, Khmer and Burmese are written without spaces, and Korean
-            // adds its endings to the word. There a label only has to occur, so a label of one
-            // character can be found inside another word.
+            // adds its endings to the word. There a label only has to occur, so a short label
+            // can be found inside another word.
             return !character.unicodeScalars.contains {
                 switch $0.value {
                 case 0x0E00...0x0EFF, 0x1000...0x109F, 0x1100...0x11FF, 0x1780...0x17FF, 0x3040...0x30FF,
@@ -482,14 +490,14 @@ final class OmlxConnectorServer {
                 }
             }
         }
-        var places: [Range<String.Index>] = []
+        var places: [(Range<String.Index>, isWholeWord: Bool)] = []
         var start = text.startIndex
         while let found = text.range(of: label, options: .caseInsensitive, range: start..<text.endIndex) {
             let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
             let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
-            if !(joinsWords(before) && joinsWords(label.first)), !(joinsWords(after) && joinsWords(label.last)) {
-                places.append(found)
-            }
+            let isPartOfAWord = joinsWords(before) && joinsWords(label.first)
+                || joinsWords(after) && joinsWords(label.last)
+            places.append((found, isWholeWord: !isPartOfAWord))
             start = text.index(after: found.lowerBound)
         }
         return places

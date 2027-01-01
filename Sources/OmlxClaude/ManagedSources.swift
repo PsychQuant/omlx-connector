@@ -48,7 +48,12 @@ extension LaunchSettings {
                 """))
         }
         let settings = loadManagedSettings(paths: paths, preferencePaths: preferencePaths)
-        if settings["policyHelper"] != nil {
+        // Claude Code runs the helper of the source that it selects, or, when they are merged, of
+        // any. `loadManagedSettings` selects, so the files are then looked at by themselves too.
+        let files = loadManagedSettings(paths: paths, preferencePaths: [])
+        let profiles = loadManagedSettings(paths: [], preferencePaths: preferencePaths)
+        let merged = [files, profiles].contains { $0["managedSourcesBehavior"] as? String == "merge" }
+        if settings["policyHelper"] != nil || merged && files["policyHelper"] != nil {
             return .failure(.managedSettingsUncheckable(reason: """
                 they name a policyHelper, a program whose output Claude Code uses as more managed \
                 settings, and this command does not run it
@@ -64,9 +69,11 @@ extension LaunchSettings {
         if !providers.isEmpty { return .failure(.managedProviderRefused(keys: providers)) }
 
         let env = settings["env"] as? [String: Any] ?? [:]
-        let host = bareHost(ofURL: baseURL)
-        let uncovered = proxyBypassKeys.filter { env[$0] != nil && !bypassCovers(env[$0], host: host) }
-        if !uncovered.isEmpty { return .failure(.managedProxyRefused(keys: uncovered)) }
+        // The policy can name another address on this machine, and then that one is used.
+        let host = bareHost(ofURL: env["ANTHROPIC_BASE_URL"] as? String ?? baseURL)
+        // Measured: Claude Code goes by `no_proxy` where both are set, and this launch sets both.
+        let inForce = env["no_proxy"] ?? loopbackBypass(baseURL: baseURL, inherited: [:])["no_proxy"]
+        if !bypassCovers(inForce, host: host) { return .failure(.managedProxyRefused) }
 
         let conflicts = managedConflicts(managedSettings: settings, autoModeOptIn: autoModeOptIn)
         return .success(conflicts.isEmpty ? nil : managedConflictNotice(keys: conflicts))
@@ -127,9 +134,9 @@ extension LaunchSettings {
         }
 
         // First-wins for everything but env: the MDM source is selected if it carries a
-        // policy key. (Under `managedSourcesBehavior: "merge"` both apply; the keys judged
-        // here from outside `env` only produce notices, so the narrower reading is the one
-        // that cannot hide a refusal.)
+        // policy key. (Under `managedSourcesBehavior: "merge"` both apply. Of the keys outside
+        // `env` the gate refuses only policyHelper, and looks for it in the files then as well;
+        // the others only produce notices.)
         let controlKeys: Set<String> = ["managedSourcesBehavior", "wslInheritsWindowsSettings"]
         var effective = mdm.keys.contains { !controlKeys.contains($0) } ? mdm : files
 

@@ -130,6 +130,8 @@ final class ProbeTargetParityTests: XCTestCase {
             }
         }
         XCTAssertEqual(url([], ["OMLX_URL": "http://[::1]:8000"]), "http://[::1]:8000")
+        guard case .failure = resolve(["--host", "[127.0.0.1]"], [:]) else { return XCTFail("nor by --host") }
+        XCTAssertEqual(url(["--host", "[::1]"], [:]), "http://[::1]:8000")
     }
 
     func testFilesAndFoldersThatPythonReadsDifferentlyAreNotJudged() {
@@ -140,8 +142,20 @@ final class ProbeTargetParityTests: XCTestCase {
         }
         XCTAssertEqual(ProbeTarget.parseOmlxServerFile(#"{"x":"a,}\"b,]","server":{"port":9}}"#, path: "s"),
                        .values(host: nil, port: 9))
-        XCTAssertNil(ProbeTarget.omlxSettingsPath(
-            environment: ["OMLX_BASE_PATH": "~root/x"], home: URL(fileURLWithPath: "/h"), bootstrap: nil))
+    }
+
+    func testReadingFromDiskLosesNoneOfThat() throws {
+        // `String(data:encoding:)` takes the byte order mark off, so the check never saw one.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try (Data([0xEF, 0xBB, 0xBF]) + Data(#"{"server":{"port":9}}"#.utf8))
+            .write(to: home.appendingPathComponent("settings.json"))
+        for folder in [home.path, "~root/x"] {
+            guard case .uncheckable = ProbeTarget.readOmlxServerFile(
+                environment: ["OMLX_BASE_PATH": folder, "HOME": home.path])
+            else { XCTFail("\(folder) must not be judged"); continue }
+        }
     }
 
     func testOmlxUrlIsTranslatedIntoFlagsOmlxLaunchWillRead() {

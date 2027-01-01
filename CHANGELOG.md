@@ -9,9 +9,9 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 - `omlx-claude`: run Claude Code itself on a local model. It starts `omlx launch claude` and keeps
   your own Claude Code settings from sending the session somewhere else. The plugin installs it
-  at the start of a session. If you pass a `--settings` of your own, it has to set the keys that
-  decide where the session goes; the command prints the missing ones. Checked against oMLX
-  0.8.10.dev2. (#2, #10, #11)
+  at the start of a session. A `--settings` of your own has to set the keys that decide where the
+  session goes, and may hold little else; the command says what is missing or has to move.
+  Checked against oMLX 0.8.10.dev2. (#2, #10, #11)
 - The MCP server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
   address in `OMLX_BASE_URL`, and to another machine only over `https`. Claude Desktop has no
   field for it yet. (#21)

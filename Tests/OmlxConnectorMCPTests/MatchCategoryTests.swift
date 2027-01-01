@@ -35,19 +35,26 @@ final class MatchCategoryTests: XCTestCase {
         XCTAssertEqual(match("This one is invalid, I think", ["valid", "invalid"]), "invalid")
         XCTAssertEqual(match("It is a Bug Report, I think", ["bug", "bug report"]), "bug report")
         XCTAssertEqual(match("判斷為不相關", ["相關", "不相關"]), "不相關")
+        XCTAssertNil(match("Category: feature requests.", ["feature", "feature request"]))
     }
 
     func testTheClosestSpellingWins() {
         XCTAssertEqual(match("!", ["?", "!"]), "!")
         XCTAssertEqual(match("bug!", ["bug", "bug!"]), "bug!")
         XCTAssertEqual(match("Bug", ["bug", "Bug"]), "Bug")
+        XCTAssertEqual(match("Bug.", ["bug", "Bug"]), "Bug")
         XCTAssertEqual(match("Category: Bug", ["bug", "Bug"]), "Bug")
         XCTAssertEqual(match("Category: bug", ["bug", "bug"]), "bug")
         XCTAssertNil(match("...", ["?", "!"]))
+        XCTAssertEqual(match("Yes!", ["yes", "yes!"]), "yes!")
+        XCTAssertEqual(match("**bug!**", ["bug", "bug!"]), "bug!")
+        XCTAssertEqual(match("`.NET`", ["NET", ".NET"]), ".NET")
     }
 
     func testScriptsWithoutSpacesStillMatchInsideAPhrase() {
         XCTAssertEqual(match("分類是錯誤回報。", ["錯誤回報", "功能請求"]), "錯誤回報")
+        XCTAssertEqual(match("これはバグです", ["バグ", "要望"]), "バグ")
+        XCTAssertEqual(match("นี่คือบั๊กครับ", ["บั๊ก", "คำขอ"]), "บั๊ก")
         XCTAssertEqual(match("這是bug沒錯", ["bug", "feature"]), "bug")
         XCTAssertEqual(match("이것은 버그입니다", ["버그", "기능"]), "버그", "Korean adds its endings to the word")
     }
