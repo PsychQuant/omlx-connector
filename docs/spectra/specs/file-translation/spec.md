@@ -20,7 +20,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 
 ### Requirement: A text file becomes one page with both languages
 
-`local_translate` SHALL take `input_path`, `output_path` and `language`, and optionally `model`. The rules of `file-delegation` for the two files apply: the input is a UTF-8 text file, the output is a new file that only the user can read. The output SHALL be one HTML file with every part in the order of the document, and for each part its label, the original and the translation. A part without text SHALL be shown and not sent to the model. The parts with text SHALL be sent one at a time until one is translated, and the model that translated it SHALL be used for all others. The others SHALL be sent at most four at a time. A text that is too long for one request SHALL be cut at a blank line, the end of a line, the end of a sentence (`.`, `?` or `!` with a space, or `。`, `？`, `！`) or a space, in this order of preference, at the last such place that is not in the first quarter of what fits, and otherwise at the limit; and nothing of it SHALL be lost but white space at its end. A text of more than 2,000 parts SHALL be refused. `language` SHALL be a name: at most 60 Unicode scalars, without line breaks and invisible characters.
+`local_translate` SHALL take `input_path`, `output_path` and `language`, and optionally `model`. The rules of `file-delegation` for the two files apply: the input is a UTF-8 text file, the output is a new file that only the user can read. The output SHALL be one HTML file with every part in the order of the document, and for each part its label, the original with its line breaks, and the translation to the right of it. A part without text SHALL be shown and not sent to the model. The parts with text SHALL be sent one at a time until one is translated, and the model that translated it SHALL be used for all others. The others SHALL be sent at most four at a time. A request SHALL ask for temperature 0, for an answer without thinking, and for room for 1,024 tokens and two more for each character of the part. A text that is too long for one request SHALL be cut at a blank line, the end of a line, the end of a sentence (`.`, `?` or `!` with a space, or `。`, `？`, `！`) or a space, in this order of preference, at the last such place that is not in the first quarter of what fits, and otherwise at the limit; and nothing of it SHALL be lost but white space at its end. A text of more than 2,000 parts SHALL be refused, and one with more than 2,000 form feeds before it is divided. `language` SHALL be at most 60 Unicode scalars, without line breaks and invisible characters; the server SHALL NOT judge whether it names a language. A `model` that is not a string SHALL be refused.
 
 #### Scenario: A document is translated
 
@@ -51,6 +51,12 @@ A reader wants a long text in another language, and the text must not reach a cl
 - **WHEN** the document is translated
 - **THEN** the file has `Page 1`, `Page 2` with a note that there is no text, `Page 3` and `Page 3 (2)`, and three requests were sent
 
+##### Example: line breaks of the original
+
+- **GIVEN** a second page that starts with two line breaks
+- **WHEN** the document is translated
+- **THEN** the original of that page in the file starts with them
+
 ##### Example: where a text is cut
 
 | text, with a limit of 12 characters | the first piece ends |
@@ -58,6 +64,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 | two paragraphs | after the blank line |
 | two lines | after the line break |
 | `So? Yes! And more words` | after `Yes! ` |
+| `Is it? Yes it is not`, `Go on! Yes it is so`, `So it. Yes it is so` | after the first sentence |
 | words | after a space |
 | one long word | after 12 characters |
 | a blank line after the first character, then words | after a space |
@@ -72,6 +79,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 | the call | the error contains |
 |---|---|
 | a blank `language` | `language is required` |
+| `123` without quotes as `model` | `model must be a string` |
 | a `language` of 61 characters, or with a line break or invisible characters | `must be the name of a language` |
 | an output path that ends with `.md` | `must end with .html` |
 | no output path | `output_path is required` |
@@ -81,12 +89,12 @@ A reader wants a long text in another language, and the text must not reach a cl
 
 - **GIVEN** a document of 2,001 pages
 - **WHEN** it is to be translated
-- **THEN** the call is refused with `2001 parts are too many`, and nothing is sent
+- **THEN** the call is refused with `more than 2000 parts are too many`, and nothing is sent
 
 ---
 ### Requirement: Problems are marked and do not stop the rest
 
-When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests fail, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent until oMLX translates, or refuses because of its text, a request that is still running, and the file SHALL mark what was never sent. In a number, a minus sign SHALL count, written as `-`, `−`, `–`, `－` or `‐`, and a point or hyphen after a letter, a digit or a closing bracket SHALL NOT. After a Chinese, Japanese or Korean character, `%` or `°`, a hyphen can be either: such a number SHALL match with and without the sign. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file. When the caller cancels the call, no further part SHALL be sent, and there SHALL be no output file.
+When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer that has text was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests fail, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent until oMLX answers a request that is still running, with a translation, with nothing or with a refusal because of the text, and the file SHALL mark what was never sent. In a number, a minus sign SHALL count, written as `-`, `−`, `–`, `－` or `‐`, and a point or hyphen after a letter, a digit or a closing bracket SHALL NOT. After a Chinese, Japanese or Korean character, `%` or `°`, a hyphen can be either, and only `−` is always a minus sign: a number with such a hyphen SHALL match with and without the sign. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file; `file-delegation` says what happens when a folder refuses to delete one. When the caller cancels the call before the file is created, no further part SHALL be sent, and there SHALL be no output file.
 
 #### Scenario: The caller cancels
 
@@ -184,6 +192,9 @@ When a part cannot be translated because oMLX refuses it, or answers nothing or 
 | `The r was -0.45, p = .05` | `相關為-0.45，p值為.05` | none |
 | `介白素-6 於 2019年-2020年` | `interleukin-6 in 2019-2020` | none |
 | `interleukin-6, 2019 to 2020` | `介白素-6，2019年-2020年` | none |
+| `［2019］-7` | `2019 to 7` | none |
+| `為−0.45` | `0.45` | `-0.45` |
+| `-0.45` | `為−0.45` | none |
 | `5%-10%, 20°-30°` | `5% 至 10%，20 到 30 度` | none |
 | `model 2: -0.45` | `模型二-0.45` | `2` |
 | `model 2: -0.45` | `模型二 0.45` | `2`, `-0.45` |
@@ -197,7 +208,7 @@ When a part cannot be translated because oMLX refuses it, or answers nothing or 
 ---
 ### Requirement: A translation gets more time
 
-A request of `local_translate` SHALL be given 600 seconds, or `OMLX_TIMEOUT` when that is more. When the caller asked for progress, the server SHALL send it the numbers of finished and of all parts with text after every part, and nothing else. A client can give up on a call that is silent for too long.
+A request of `local_translate` SHALL be given 600 seconds, or `OMLX_TIMEOUT` when that is more. When the caller asked for progress, the server SHALL send it the numbers of finished and of all parts with text after every part that does not end the call, and nothing else. A client can give up on a call that is silent for too long.
 
 #### Scenario: A translation is started
 
@@ -259,7 +270,7 @@ The reply SHALL hold only: the name of the task, the two paths, the number of ch
 ---
 ### Requirement: Text in the output file is only text
 
-Everything in the output file that comes from the document, the model or the parameters SHALL be escaped, the text of an error, the file name and the name of the model too, and the file SHALL forbid scripts and loading anything. It SHALL ask browsers not to translate it: a browser that does sends the text to a server.
+Everything in the output file that comes from the document, the model or the parameters SHALL be escaped, the text of an error, the file name and the name of the model too, and the file SHALL forbid scripts and loading anything. It SHALL ask browsers not to translate it: a browser that does sends the text to a server. A message that names the address of oMLX SHALL leave out the user, the password and the path, in the file, in the reply of every tool, in `--ping` and in the line that the server writes when it starts.
 
 #### Scenario: The document contains HTML
 
