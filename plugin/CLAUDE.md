@@ -77,7 +77,8 @@ Unload when done:
 curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
-If oMLX has an API key, this needs an `Authorization: Bearer` header. Let the user run it then.
+If `OMLX_BASE_URL` is set, use that address. If oMLX has an API key, this needs an
+`Authorization: Bearer` header: let the user run it then.
 
 **Quality floor.** Smaller models fail in ways that are easy to miss because the
 output still reads fluently. Two observed on a 0.6B model: Traditional and

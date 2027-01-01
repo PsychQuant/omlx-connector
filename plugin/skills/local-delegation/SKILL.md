@@ -154,7 +154,7 @@ For that, the same module ships the other arrangement: **`omlx-claude`** runs Cl
 Code itself on the local model, so nothing reaches a cloud API for the whole session.
 Suggest it when the user is about to hand over a body of sensitive material large
 enough that delegating piece by piece is the wrong unit — an entire corpus to work
-through, a long session under NDA, work that has to continue offline.
+through, a long session under NDA, work that has to continue offline (when oMLX runs on this machine).
 
 Name the trade honestly when you do: every part of that session runs at the local
 model's ability, including the planning, and the two failure modes above (fluent

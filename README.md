@@ -389,7 +389,8 @@ unload between sessions:
 curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
-If oMLX has an API key, add `-H "Authorization: Bearer $OMLX_TOKEN"`.
+If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
+`-H "Authorization: Bearer $OMLX_TOKEN"`.
 
 ## Configuration
 
@@ -433,7 +434,7 @@ What follows is about the MCP server.
 
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
-not get it, and another machine gets it only over `https`. When oMLX refuses a request, the
+not get it, and another machine gets it only over `https` or through an SSH forward. When oMLX refuses a request, the
 error says whether the key is missing, wrong or was held back.
 
 Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
@@ -469,15 +470,20 @@ The Claude Desktop bundle cannot be used this way yet, because it has no field f
    ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:8000:127.0.0.1:8000 B
    ```
 
-   The command prints nothing and keeps running. If A runs an oMLX of its own, its port is
-   probably 8000 too. Then use `-L 127.0.0.1:8001:127.0.0.1:8000`, and 8001 in place of 8000 in
-   the next steps.
+   The command prints nothing and keeps running.
+
+   If oMLX is installed on A, which `omlx-claude` needs, its app starts a server there too, usually
+   on port 8000. If you do not need that server, stop it and turn off "Automatically start server
+   on launch" in the app. To keep it, use `-L 127.0.0.1:8001:127.0.0.1:8000`, and 8001 in place of
+   8000 in the next steps.
 3. **On A**, put the key of B in `OMLX_TOKEN`, as in
-   [oMLX with an API key](#omlx-with-an-api-key). With port 8001, set
-   `OMLX_BASE_URL=http://127.0.0.1:8001` in the same place. The tools then use B, and no longer
-   the oMLX on A.
-4. Check the tools, in a terminal where both variables are set. If they are only in
-   `~/.claude/settings.json`, the terminal does not have them: export them first.
+   [oMLX with an API key](#omlx-with-an-api-key). If the key of an oMLX on A is in your keychain
+   already, use another name than `omlx-api-key` for this one, in both commands there.
+
+   For the MCP tools with port 8001, also set `OMLX_BASE_URL=http://127.0.0.1:8001` in the same
+   place. The tools then use B, and no longer the oMLX on A.
+4. Check the MCP tools. If you want only `omlx-claude`, go on to step 5. The terminal needs what you
+   set in step 3: if it is only in `~/.claude/settings.json`, export it first.
 
    ```bash
    OmlxConnectorMCP --ping
@@ -491,9 +497,8 @@ The Claude Desktop bundle cannot be used this way yet, because it has no field f
    omlx-claude --api-key "$OMLX_TOKEN" --host 127.0.0.1 --port 8000 --model <model on B>
    ```
 
-`omlx-claude` needs the `omlx` command on A, which comes with the oMLX app. The app starts a server
-of its own, on port 8000 unless you changed it: turn that off in its settings, or use port 8001
-for the forward. Some more about this command:
+`omlx-claude` needs the `omlx` command on A and on your `PATH`, but no server running there. The
+command comes with the oMLX app, in `~/.omlx/bin`, or with Homebrew. Some more about it:
 
 - Give it the key with `--api-key`. With `OMLX_TOKEN` alone, `omlx launch` cannot list the models
   of B ([#64](https://github.com/PsychQuant/omlx-connector/issues/64)).
@@ -509,8 +514,8 @@ for the forward. Some more about this command:
 - While the forward is down, another program on A can listen on its port, and would then get the
   text and the key. The connector cannot tell the difference.
 - oMLX on B keeps a cache of what it has read on its disk, governed by the oMLX settings there.
-- Keep the key. Without one, or with "Disable all authentication" or "Allow inference without API
-  key" turned on in oMLX, every program on A and B can use the model, and so may a web page that
+- Keep the key. Without one, or with "Disable All Authentication" or "Allow Inference Without API
+  Key" turned on in oMLX, every program on A and B can use the model, and so may a web page that
   is open in a browser there. Without a key, or with the first setting, programs can take over the
   admin page too. This also holds when an error message suggests to let oMLX skip the check.
 
@@ -533,7 +538,7 @@ there, and everyone on that network can reach it.
 Log in to B with a key that needs no passphrase typed in, and connect once by hand, so that the
 host key of B is known. Stop a forward that you started by hand. Save this on A as
 `~/Library/LaunchAgents/local.omlx-forward.plist`, with the name of B in place of `B`. If you use
-port 8001, change the first `8000` in the line after `-L` to `8001`:
+port 8001, change the first `8000` in the line with `-L` to `8001`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
