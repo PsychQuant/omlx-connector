@@ -15,7 +15,9 @@ if arguments.contains("--help") || arguments.contains("-h") {
 
 /// Resolve configuration before anything else. A refused non-loopback host, a malformed
 /// URL or an unusable API key is a startup error, not a per-call surprise — the operator should
-/// learn about it when they configure the server, not when a tool call fails.
+/// learn about it when they configure the server, not when a tool call fails. One refusal comes
+/// with the call on purpose: a key with an http address on another machine. A client shows a
+/// server that ends only as a failed connection, and this setup used to start.
 let baseURL: URL
 let authToken: String?
 do {

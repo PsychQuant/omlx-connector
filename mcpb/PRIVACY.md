@@ -52,12 +52,13 @@ If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named,
 unless the address starts with `https://`. The guarantee then becomes whatever that host and
 network provide. Only use it for a machine you control on a network you trust. The setting
 covers that host only: if it answers with a redirect, the redirect is followed to the same
-host or back to this machine, and refused to any other host.
+host, and refused to any other host. A redirect from `https` to `http` is refused as well.
 
 **The API key.** If oMLX requires a key and `OMLX_TOKEN` is set, the key is sent with each
 request to the configured address, and nowhere else: a redirect to another address does not
 get it, and another machine gets it only over `https`, or through an SSH forward, which
-encrypts it. It is not written to a file and does not appear in error messages.
+encrypts it. With a key and an `http` address on another machine, the server sends nothing at
+all. The key is not written to a file and does not appear in error messages.
 
 ## What is collected
 

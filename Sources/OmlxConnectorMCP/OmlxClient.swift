@@ -30,7 +30,14 @@ enum OmlxConfig {
             .flatMap { $0.isEmpty || $0 == bundlePlaceholder ? nil : $0 }
         let raw = configured ?? defaultBaseURL
         guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
-            throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw)")
+            // The value is not shown: it can hold a password that no parser has found.
+            throw OmlxError.invalidConfiguration(
+                "OMLX_BASE_URL is not a valid URL. It has to start with http:// or https://, "
+                    + "followed by a host.")
+        }
+        guard ["http", "https"].contains(url.scheme?.lowercased()) else {
+            throw OmlxError.invalidConfiguration(
+                "OMLX_BASE_URL has to start with http:// or https://: \(displayAddress(url))")
         }
         // Three verdicts, as the launcher reads them. The opt-in covers `.remote` only: an
         // ambiguous spelling is not a machine the operator can vouch for, since the address
@@ -61,14 +68,35 @@ enum OmlxConfig {
     /// The gate above checks the configured URL once, at startup. `URLSession` follows a
     /// 307 or 308 on its own and resends the whole request body, prompt included, to
     /// wherever the `Location` header points (PR #28 verify report, row 2). So a redirect
-    /// is followed only to a host the gate accepts without the opt-in, or to the very host
-    /// that was configured: `OMLX_ALLOW_REMOTE=1` means "the machine I named is mine",
-    /// not "any machine that machine points to".
+    /// is followed only on the machine that was configured: from this machine to this machine,
+    /// and with `OMLX_ALLOW_REMOTE=1` to the very host that was named. That setting means "the
+    /// machine I named is mine", not "any machine that machine points to".
+    ///
+    /// From any other host it does not lead here. `127.0.0.1` in the answer of another machine
+    /// means that machine, and a proxy set in the system could carry the request elsewhere. Nor
+    /// does it lead from `https` to `http` there: the text would go out unencrypted (#66).
     static func permitsRedirect(to target: URL, base: URL) -> Bool {
-        guard let host = LoopbackPolicy.writtenHost(of: target) else { return false }
-        if isLoopback(host) { return true }
-        guard let configuredHost = LoopbackPolicy.writtenHost(of: base) else { return false }
+        guard let host = LoopbackPolicy.writtenHost(of: target),
+            let configuredHost = LoopbackPolicy.writtenHost(of: base)
+        else { return false }
+        if isLoopback(configuredHost) { return isLoopback(host) }
         return host.lowercased() == configuredHost.lowercased()
+            && !givesUpEncryption(from: base, to: target)
+    }
+
+    private static func givesUpEncryption(from base: URL, to target: URL) -> Bool {
+        base.scheme?.lowercased() == "https" && target.scheme?.lowercased() != "https"
+    }
+
+    /// Why a redirect to `target` was not followed. `target` is `nil` when it cannot be read.
+    static func redirectRefusal(to target: URL?, base: URL, hiding key: String?) -> OmlxError {
+        // Whatever the host: it can be another spelling of the same machine.
+        if let target, givesUpEncryption(from: base, to: target) {
+            return .unencryptedRedirectRefused(baseURL: displayAddress(base))
+        }
+        // Only the address: a login service can put the header it got into the query.
+        return .redirectRefused(
+            location: sanitizeErrorMessage(target.map(displayAddress) ?? "(unreadable)", hiding: key))
     }
 
     /// The API key for oMLX, from `OMLX_TOKEN` (#21), or `nil` when there is none.
@@ -92,7 +120,8 @@ enum OmlxConfig {
     }
 
     /// Whether the key may be sent to `url`: to this machine always, to another machine
-    /// (which needs `OMLX_ALLOW_REMOTE=1` anyway) only encrypted.
+    /// (which needs `OMLX_ALLOW_REMOTE=1` anyway) only encrypted. When it may not, the text
+    /// stays here too (#66).
     static func permitsToken(to url: URL) -> Bool {
         url.scheme?.lowercased() == "https" || isLoopback(url.host ?? "")
     }
@@ -163,6 +192,8 @@ enum OmlxError: LocalizedError {
     case apiKeyRequired(baseURL: String, onThisMachine: Bool = true)
     case apiKeyRefused(baseURL: String)
     case apiKeyHeldBack(reason: String)
+    case unencryptedKeyRefused(baseURL: String)
+    case unencryptedRedirectRefused(baseURL: String)
     case httpError(status: Int, message: String)
     case requestFailed(_ what: String)
     case emptyResponse
@@ -200,8 +231,8 @@ enum OmlxError: LocalizedError {
         case .redirectRefused(let location):
             return """
                 The oMLX address answered with a redirect to \(sanitizeErrorMessage(location)), \
-                which this server does not follow: content goes only to the configured address \
-                or another address on this machine. Check that OMLX_BASE_URL points at oMLX \
+                which this server does not follow: content goes only to the host in OMLX_BASE_URL, \
+                or to another address of this machine if that host is one. Check that OMLX_BASE_URL points at oMLX \
                 itself, not at a proxy or another service.
                 """
         case .apiKeyRequired(let baseURL, let onThisMachine):
@@ -221,6 +252,19 @@ enum OmlxError: LocalizedError {
                 """
         case .apiKeyHeldBack(let reason):
             return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"
+        case .unencryptedKeyRefused(let baseURL):
+            return """
+                Nothing was sent: http would send the text and the API key in OMLX_TOKEN \
+                unencrypted to \(baseURL). Without the key, the text would still be unencrypted. \
+                Use an https address, or an SSH forward to a port on this machine. If oMLX runs \
+                on this machine, use http://127.0.0.1 with its port.
+                """
+        case .unencryptedRedirectRefused(let baseURL):
+            return """
+                The server at \(baseURL) answered with a redirect to an address without https. It \
+                was not followed, because the text could go out unencrypted. Keep https in OMLX_BASE_URL, \
+                and correct the redirect on that server.
+                """
         case .httpError(let status, let message):
             return "oMLX returned HTTP \(status): \(message)"
         case .requestFailed(let what):
@@ -458,11 +502,16 @@ actor OmlxClient: OmlxClienting {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw OmlxError.invalidConfiguration("could not build URL for path \(path)")
         }
+        // Before the request, not only before the header: without the key oMLX would refuse
+        // it, after the text has crossed the network unencrypted (#66).
+        guard authToken == nil || OmlxConfig.permitsToken(to: baseURL) else {
+            throw OmlxError.unencryptedKeyRefused(baseURL: OmlxConfig.displayAddress(baseURL))
+        }
 
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let authToken, OmlxConfig.permitsToken(to: baseURL) {
+        if let authToken {
             req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -498,11 +547,9 @@ actor OmlxClient: OmlxClienting {
         if [301, 302, 303, 307, 308].contains(http.statusCode),
             let location = http.value(forHTTPHeaderField: "Location"), !location.isEmpty
         {
-            let target = URL(string: location, relativeTo: http.url ?? url)
-            // Only the address: a login service can put the header it got into the query.
-            throw OmlxError.redirectRefused(
-                location: sanitizeErrorMessage(
-                    target.map(OmlxConfig.displayAddress) ?? "(unreadable)", hiding: authToken))
+            throw OmlxConfig.redirectRefusal(
+                to: URL(string: location, relativeTo: http.url ?? url), base: baseURL,
+                hiding: authToken)
         }
 
         switch http.statusCode {
@@ -526,11 +573,6 @@ actor OmlxClient: OmlxClienting {
             return .apiKeyRequired(
                 baseURL: configured, onThisMachine: OmlxConfig.isLoopback(baseURL.host ?? ""))
         }
-        guard OmlxConfig.permitsToken(to: baseURL) else {
-            return .apiKeyHeldBack(
-                reason: "\(configured) is not this machine, and http would send the key "
-                    + "unencrypted. Use an https address, or an SSH forward to a port on this machine.")
-        }
         guard OmlxConfig.isSameAddress(address, baseURL) else {
             return .apiKeyHeldBack(
                 reason: "the request was redirected to another address. Set OMLX_BASE_URL to the "
@@ -543,7 +585,7 @@ actor OmlxClient: OmlxClienting {
 // MARK: - Redirects
 
 /// Follows a redirect only where `OmlxConfig.permitsRedirect` allows it, and otherwise
-/// hands the 3xx response back to `request()`, which reports it as `redirectRefused`.
+/// hands the 3xx response back to `request()`, which reports why (`redirectRefusal`).
 /// The key stays with the configured address: `URLSession` copies headers to the new
 /// request, and which ones it drops is up to the system, so both cases are set here.
 final class RedirectGate: NSObject, URLSessionTaskDelegate, Sendable {

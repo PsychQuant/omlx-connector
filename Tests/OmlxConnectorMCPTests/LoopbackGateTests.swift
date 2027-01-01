@@ -16,6 +16,21 @@ import XCTest
 /// implementation. Two copies of an invariant is one copy plus a future divergence.
 final class LoopbackPolicyTests: XCTestCase {
 
+    func testOnlyHttpAndHttpsAreAccepted() throws {
+        for address in ["htps://gpu.lan:8000", "//gpu.lan:8000", "ftp://127.0.0.1:8000", "gpu.lan:8000", "localhost:8000",
+                        "user:hunter2@gpu.lan:8000", "htps://user:hunter2@gpu.lan"] {
+            XCTAssertThrowsError(
+                try OmlxConfig.resolveBaseURL(
+                    environment: ["OMLX_BASE_URL": address, "OMLX_ALLOW_REMOTE": "1"]), address
+            ) {
+                let message = describeForDisplay($0)
+                XCTAssertTrue(message.contains("http:// or https://"), message)
+                XCTAssertFalse(message.contains("hunter2"), message)
+            }
+        }
+        XCTAssertNoThrow(try OmlxConfig.resolveBaseURL(environment: ["OMLX_BASE_URL": "HTTP://127.0.0.1:8000"]))
+    }
+
     func testAcceptsEveryLoopbackForm() {
         for host in ["127.0.0.1", "127.1.2.3", "localhost", "LOCALHOST", "::1", "[::1]"] {
             XCTAssertTrue(LoopbackPolicy.isLoopback(host), "\(host) is loopback")
