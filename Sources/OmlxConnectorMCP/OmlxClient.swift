@@ -30,7 +30,10 @@ enum OmlxConfig {
             .flatMap { $0.isEmpty || $0 == bundlePlaceholder ? nil : $0 }
         let raw = configured ?? defaultBaseURL
         guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
-            throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw). It has to start with http:// or https://.")
+            // The value is not shown: it can hold a password that no parser has found.
+            throw OmlxError.invalidConfiguration(
+                "OMLX_BASE_URL is not a valid URL. It has to start with http:// or https://, "
+                    + "followed by a host.")
         }
         guard ["http", "https"].contains(url.scheme?.lowercased()) else {
             throw OmlxError.invalidConfiguration(
