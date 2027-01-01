@@ -1,7 +1,7 @@
 {
   "name": "omlx-connector",
   "version": "0.3.1",
-  "description": "Delegate text work to a local model on oMLX — summarize, rewrite, and classify files that Claude must not read",
+  "description": "Connect oMLX to Claude Code — run the agent itself on a local model, or delegate files that Claude must not read",
   "author": {
     "name": "Che Cheng"
   },

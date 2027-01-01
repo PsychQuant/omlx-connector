@@ -1,14 +1,14 @@
 #!/bin/bash
-# Build dist/OmlxConnectorMCP as a release does, but signed only for this Mac.
+# Build dist/OmlxConnectorMCP and dist/omlx-claude as a release does, but signed only for this Mac.
 #
 # build-release.sh signs and publishes the result. The GitHub Actions workflow starts it on
-# an older macOS. Both call this script, so both get a binary that is linked the same way.
+# an older macOS. Both call this script, so both get binaries that are linked the same way.
 #
 # Extra arguments go to `swift build`, for example `-j 2`.
 
 set -euo pipefail
 
-BINARY_NAME="OmlxConnectorMCP"
+BINARIES=(OmlxConnectorMCP omlx-claude)
 DIST_DIR="dist"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -27,27 +27,29 @@ for library in "$TOOLCHAIN"/lib/swift-*/macosx/libswiftCompatibilitySpan.dylib; 
 done
 
 swift build "${BUILD_ARGUMENTS[@]}" "$@"
-BUILT="$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)/$BINARY_NAME"
-[ -f "$BUILT" ] || { echo "✗ built binary not found at $BUILT" >&2; exit 1; }
+BUILT_DIR=$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)
 
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
-BINARY="$DIST_DIR/$BINARY_NAME"
-cp "$BUILT" "$BINARY"
+for name in "${BINARIES[@]}"; do
+    [ -f "$BUILT_DIR/$name" ] || { echo "✗ built binary not found at $BUILT_DIR/$name" >&2; exit 1; }
+    BINARY="$DIST_DIR/$name"
+    cp "$BUILT_DIR/$name" "$BINARY"
 
-# The linker's debug map names every object file by its absolute path on the build
-# machine. Drop it before signing: the binary is public, those paths are not.
-strip -S "$BINARY"
+    # The linker's debug map names every object file by its absolute path on the build
+    # machine. Drop it before signing: the binary is public, those paths are not.
+    strip -S "$BINARY"
 
-# The build adds search paths into the Xcode of this Mac. They help nobody else, and on a Mac
-# with Xcode they can hide a library that is missing everywhere else.
-otool -l "$BINARY" | sed -nE 's/^ +path (.*) \(offset [0-9]+\)$/\1/p' | while IFS= read -r path; do
-    case "$path" in
-        /usr/lib/swift|@loader_path) ;;
-        *) install_name_tool -delete_rpath "$path" "$BINARY" ;;
-    esac
+    # The build adds search paths into the Xcode of this Mac. They help nobody else, and on a
+    # Mac with Xcode they can hide a library that is missing everywhere else.
+    otool -l "$BINARY" | sed -nE 's/^ +path (.*) \(offset [0-9]+\)$/\1/p' | while IFS= read -r path; do
+        case "$path" in
+            /usr/lib/swift|@loader_path) ;;
+            *) install_name_tool -delete_rpath "$path" "$BINARY" ;;
+        esac
+    done
+
+    # The changes above break the signature that the linker made, and Apple silicon does not
+    # start a binary without a valid one.
+    codesign --force --sign - "$BINARY"
 done
-
-# The changes above break the signature that the linker made, and Apple silicon does not
-# start a binary without a valid one.
-codesign --force --sign - "$BINARY"

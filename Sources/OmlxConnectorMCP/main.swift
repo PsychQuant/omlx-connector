@@ -1,14 +1,15 @@
 import Foundation
+import OmlxConnectorCore
 
 let arguments = CommandLine.arguments
 
 if arguments.contains("--version") || arguments.contains("-v") {
-    print(AppVersion.versionString)
+    print(MCPIdentity.versionString)
     exit(0)
 }
 
 if arguments.contains("--help") || arguments.contains("-h") {
-    print(AppVersion.helpMessage)
+    print(MCPIdentity.helpMessage)
     exit(0)
 }
 
@@ -22,7 +23,7 @@ do {
     authToken = try OmlxConfig.resolveAuthToken()
 } catch {
     FileHandle.standardError.write(
-        Data("\(AppVersion.name): \(describeForDisplay(error))\n".utf8))
+        Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
     exit(2)
 }
 
@@ -33,17 +34,20 @@ if arguments.contains("--ping") {
     do {
         let models = try await client.listModels()
         let loaded = models.filter(\.loaded).map(\.id)
-        print("\(AppVersion.name) \(AppVersion.current)")
+        print("\(MCPIdentity.name) \(AppVersion.current)")
         print("server:  \(baseURL.absoluteString) — reachable")
         print("models:  \(models.count) available")
-        print("loaded:  \(loaded.isEmpty ? "none (first call will pay a cold start)" : loaded.joined(separator: ", "))")
+        // Server-authored ids go through the terminal sanitizer; this line is the one place
+        // that can tell a structural newline from one inside an id (hand-checked call site).
+        let shown = loaded.map(sanitizedForTerminal).joined(separator: ", ")
+        print("loaded:  \(loaded.isEmpty ? "none (first call will pay a cold start)" : shown)")
         if let configured = OmlxConfig.defaultModel() {
             print("default: \(configured) (from OMLX_MODEL)")
         }
         exit(0)
     } catch {
         FileHandle.standardError.write(
-            Data("\(AppVersion.name): \(describeForDisplay(error))\n".utf8))
+            Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
         exit(1)
     }
 }
@@ -51,7 +55,7 @@ if arguments.contains("--ping") {
 // Banner goes to stderr so it cannot corrupt the stdio JSON-RPC stream.
 if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
     FileHandle.standardError.write(
-        Data("\(AppVersion.name) \(AppVersion.current) → \(baseURL.absoluteString)\n".utf8))
+        Data("\(MCPIdentity.name) \(AppVersion.current) → \(baseURL.absoluteString)\n".utf8))
 }
 
 let server = await OmlxConnectorServer(client: client)

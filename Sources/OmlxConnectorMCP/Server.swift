@@ -1,4 +1,5 @@
 import Foundation
+import OmlxConnectorCore
 import MCP
 
 /// Shared preamble. Local models are chattier than frontier models about what they
@@ -38,7 +39,7 @@ final class OmlxConnectorServer {
         self.tools = Self.defineTools()
 
         server = Server(
-            name: AppVersion.mcpServerName,
+            name: MCPIdentity.mcpServerName,
             version: AppVersion.current,
             capabilities: .init(tools: .init())
         )
@@ -426,6 +427,83 @@ final class OmlxConnectorServer {
         return try render(result, extra: ["task": "rewrite"])
     }
 
+    /// Which of the caller's categories a reply names. An exact match — after trimming the
+    /// punctuation, quotes and brackets small models wrap a label in — wins; a prefixed form
+    /// such as "Category: X." is NOT exact and resolves through the next clause. Otherwise the
+    /// UNIQUE category the reply contains, where a contained label that is itself a substring
+    /// of another contained label does not count ("bug" inside "bug report"); otherwise none.
+    ///
+    /// The previous rule was `categories.first { raw.contains($0) }`: the first offered label
+    /// appearing anywhere in the reply, in list order. "This is not a bug — it is a feature
+    /// request" resolved to `bug`, so the eval harness's accuracy signal scored a wrong answer
+    /// as correct (issue #1, round-4 verify). A reply that names two options has not chosen
+    /// one: that is `matched: false`, which is also the right outcome for an honest refusal
+    /// that names the options it rejects. What this still cannot do is read a "not": "not X; Y"
+    /// yields an unmatched row, which is the safe direction, but "not X" alone, or with a Y in
+    /// another form such as a plural, yields X.
+    static func matchCategory(_ raw: String, in categories: [String]) -> String? {
+        let decoration = CharacterSet.whitespacesAndNewlines.union(
+            CharacterSet(charactersIn: ".。!！?？,，、:：;；\"'“”‘’`*_~「」『』（）()〔〕[]【】《》〈〉{}"))
+        let reply = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The closest reading first, so that "bug!" is not taken for "bug" when both are offered.
+        let readings: [(String) -> String] = [
+            { $0 }, { $0.trimmingCharacters(in: decoration) }, { $0.trimmingCharacters(in: decoration).lowercased() },
+        ]
+        for reading in readings where !reading(reply).isEmpty {
+            // Two labels that only this reading makes equal, such as "yes" and "yes!", are told
+            // apart below.
+            let fitting = categories.filter { reading($0) == reading(reply) }
+            if let exact = fitting.first, Set(fitting).count == 1 { return exact }
+        }
+
+        // A label counts only as a whole word: "I cannot say" does not name the label "no". And
+        // it counts only where it is not part of a longer label: "bug report" does not name "bug",
+        // and "valid, not invalid" names both of its labels. In "feature requests" it is open
+        // which of "feature" and "feature request" is meant, so both count and there is no answer.
+        let found = categories.map { (label: $0, places: places(of: $0, in: raw)) }
+        func isInside(_ inner: Range<String.Index>, _ outer: Range<String.Index>) -> Bool {
+            inner != outer && outer.lowerBound <= inner.lowerBound && inner.upperBound <= outer.upperBound
+        }
+        let wholeWords = found.flatMap(\.places).filter(\.isWholeWord).map(\.range)
+        let named = found.filter { candidate in
+            candidate.places.contains { place in
+                !wholeWords.contains { isInside(place.range, $0) }
+                    && (place.isWholeWord || wholeWords.contains { isInside($0, place.range) })
+            }
+        }.map(\.label)
+        if Set(named.map { $0.lowercased() }).count == 1 {
+            return named.first { raw.contains($0) } ?? named[0]  // the same label in two spellings
+        }
+        return nil
+    }
+
+    private static func places(of label: String, in text: String) -> [(range: Range<String.Index>, isWholeWord: Bool)] {
+        func joinsWords(_ character: Character?) -> Bool {
+            guard let character, character.isLetter || character.isNumber else { return false }
+            // Han, kana, Thai, Lao, Khmer and Burmese are written without spaces, and Korean
+            // adds its endings to the word. There a label only has to occur, so a short label
+            // can be found inside another word.
+            return !character.unicodeScalars.contains {
+                switch $0.value {
+                case 0x0E00...0x0EFF, 0x1000...0x109F, 0x1100...0x11FF, 0x1780...0x17FF, 0x3040...0x30FF,
+                     0x3130...0x318F, 0x3400...0x9FFF, 0xAC00...0xD7AF, 0xF900...0xFAFF, 0x20000...0x3FFFF: return true
+                default: return false
+                }
+            }
+        }
+        var places: [(range: Range<String.Index>, isWholeWord: Bool)] = []
+        var start = text.startIndex
+        while let found = text.range(of: label, options: .caseInsensitive, range: start..<text.endIndex) {
+            let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
+            let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
+            let isPartOfAWord = joinsWords(before) && joinsWords(label.first)
+                || joinsWords(after) && joinsWords(label.last)
+            places.append((range: found, isWholeWord: !isPartOfAWord))
+            start = text.index(after: found.lowerBound)
+        }
+        return places
+    }
+
     private func handleClassify(_ args: [String: Value]) async throws -> String {
         guard let rawCategories = args["categories"]?.arrayValue else {
             throw ToolError.invalidParameter("categories is required")
@@ -465,7 +543,7 @@ final class OmlxConnectorServer {
         // trailing period). Match back onto the caller's list so the return value is
         // always one of the strings they supplied, and say so when it is not.
         let raw = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matched = categories.first { raw.localizedCaseInsensitiveContains($0) }
+        let matched = Self.matchCategory(raw, in: categories)
 
         let categoryValue: Any = matched ?? NSNull()
         let answer = try formatJSON([

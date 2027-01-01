@@ -29,10 +29,13 @@ jobs:
       - run: scripts/build-binary.sh
       # spectra-scenario: release-binary / The linker added a search path into Xcode / the check accepts what the build made
       - run: scripts/check-release-binary.sh dist/OmlxConnectorMCP
+      - run: scripts/check-release-binary.sh dist/omlx-claude
       - uses: actions/upload-artifact@v7
         with:
           name: binary
-          path: dist/OmlxConnectorMCP
+          path: |
+            dist/OmlxConnectorMCP
+            dist/omlx-claude
           retention-days: 7
   start:
     needs: build
@@ -53,6 +56,8 @@ jobs:
             exit 1
           fi
           ./OmlxConnectorMCP --version
+          chmod +x omlx-claude
+          ./omlx-claude --version
           {
             echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
             echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'

@@ -1,4 +1,5 @@
 import Foundation
+import OmlxConnectorCore
 
 // MARK: - Configuration
 
@@ -28,58 +29,32 @@ enum OmlxConfig {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.isEmpty || $0 == bundlePlaceholder ? nil : $0 }
         let raw = configured ?? defaultBaseURL
-        guard let url = URL(string: raw), let host = url.host else {
+        guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
             throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw)")
         }
-        let allowRemote = environment["OMLX_ALLOW_REMOTE"] == "1"
-        if !isLoopback(host) && !allowRemote {
-            throw OmlxError.nonLoopbackRefused(host: host)
+        // Three verdicts, as the launcher reads them. The opt-in covers `.remote` only: an
+        // ambiguous spelling is not a machine the operator can vouch for, since the address
+        // checked and the address reached are decided by different parsers. Asking only
+        // isLoopback let `OMLX_ALLOW_REMOTE=1` wave such an address through, and advised it.
+        switch LoopbackPolicy.classify(host) {
+        case .loopback:
+            break
+        case .remote:
+            guard LoopbackPolicy.allowsRemote(environment: environment) else {
+                throw OmlxError.nonLoopbackRefused(host: host)
+            }
+        case .nonCanonical:
+            throw OmlxError.ambiguousAddress(host: host)
         }
         return url
     }
 
-    /// Whether `host` names this machine, in one of the spellings accepted here:
-    /// an address in 127.0.0.0/8 written as four plain decimal numbers (`127.0.0.1`),
-    /// `localhost`, or `::1` (with or without brackets).
+    /// Forwards to `LoopbackPolicy`, which both entry points share.
     ///
-    /// The test used to be `hasPrefix("127.")`, a text test. A DNS label may begin with
-    /// a digit, so `127.evil.invalid` and `127.0.0.1.evil.invalid` are ordinary names
-    /// that passed it, as did the typo `127.0.0.256` (PR #28 verify report, row 1).
-    ///
-    /// The spelling has to be canonical, not merely parseable as an address: `inet_pton`
-    /// on BSD reads `0127.13.37.42` as 127.13.37.42 while `inet_aton` reads the leading
-    /// zero as octal (87.13.37.42), so accepting whatever some parser takes as 127/8
-    /// would let the next parser send the content elsewhere (row 9). Any spelling two
-    /// parsers could read differently (leading zeros, hex, fewer than four parts, a
-    /// trailing dot, `::ffff:127.0.0.1`) is refused. DNS is never consulted: a name is
-    /// not this machine unless it is the literal `localhost`.
-    ///
-    /// `127.0.0.1` is preferred over `localhost` in the default because the latter
-    /// can resolve to `::1` first, which a server bound only to IPv4 will refuse.
-    static func isLoopback(_ host: String) -> Bool {
-        let lowered = host.lowercased()
-        if lowered == "localhost" || lowered == "::1" || lowered == "[::1]" { return true }
-        guard let octets = canonicalIPv4(host) else { return false }
-        return octets[0] == 127
-    }
-
-    /// The four octets of `text` if it is an IPv4 address in canonical dotted-decimal
-    /// form: exactly four fields of ASCII digits, each 0...255, with no leading zero.
-    static func canonicalIPv4(_ text: String) -> [UInt8]? {
-        let fields = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard fields.count == 4 else { return nil }
-        var octets: [UInt8] = []
-        for field in fields {
-            guard
-                (1...3).contains(field.utf8.count),
-                field.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
-                field == "0" || field.first != "0",
-                let value = UInt8(field)
-            else { return nil }
-            octets.append(value)
-        }
-        return octets
-    }
+    /// The implementation moved to `OmlxConnectorCore` when `omlx-claude` turned out to
+    /// have shipped without any loopback check at all. This name is kept because it is
+    /// the vocabulary the rest of this file and its tests use.
+    static func isLoopback(_ host: String) -> Bool { LoopbackPolicy.isLoopback(host) }
 
     /// Whether a redirect from the configured server to `target` may be followed.
     ///
@@ -90,9 +65,9 @@ enum OmlxConfig {
     /// that was configured: `OMLX_ALLOW_REMOTE=1` means "the machine I named is mine",
     /// not "any machine that machine points to".
     static func permitsRedirect(to target: URL, base: URL) -> Bool {
-        guard let host = target.host else { return false }
+        guard let host = LoopbackPolicy.writtenHost(of: target) else { return false }
         if isLoopback(host) { return true }
-        guard let configuredHost = base.host else { return false }
+        guard let configuredHost = LoopbackPolicy.writtenHost(of: base) else { return false }
         return host.lowercased() == configuredHost.lowercased()
     }
 
@@ -181,6 +156,7 @@ enum OmlxConfig {
 enum OmlxError: LocalizedError {
     case invalidConfiguration(String)
     case nonLoopbackRefused(host: String)
+    case ambiguousAddress(host: String)
     case serverUnreachable(baseURL: String)
     case timedOut(baseURL: String, seconds: TimeInterval)
     case redirectRefused(location: String)
@@ -201,6 +177,14 @@ enum OmlxError: LocalizedError {
                 Refusing to send content to non-loopback host '\(host)'. This server exists so \
                 that content stays on this machine. If '\(host)' is a machine you own and you \
                 intend to send content there, set OMLX_ALLOW_REMOTE=1.
+                """
+        case .ambiguousAddress(let host):
+            return """
+                Refusing '\(host)': it is not written in canonical form, so this server and the \
+                system resolver could read it as different machines (0127.0.0.1, for one, is \
+                87.0.0.1 to the resolver). Spell the address canonically, such as 127.0.0.1, \
+                and a name with letters outside ASCII in its xn-- form. \
+                OMLX_ALLOW_REMOTE does not apply: it vouches for one machine, and this names two.
                 """
         case .serverUnreachable(let baseURL):
             return """
@@ -269,7 +253,9 @@ private struct ChatRequest: Encodable {
     let chat_template_kwargs: TemplateKwargs?
 }
 
-private struct ChatResponse: Decodable {
+/// Internal, not private: a test decodes it directly. The alternative was leaving the
+/// served-model-id fix uncovered, which is how the defect it fixes got in.
+struct ChatResponse: Decodable {
     struct Choice: Decodable {
         struct Message: Decodable {
             let content: String?
@@ -289,6 +275,16 @@ private struct ChatResponse: Decodable {
 
     let choices: [Choice]
     let usage: Usage?
+    /// What the server says it actually served. Optional because oMLX is not required to
+    /// echo it, and a missing key must not fail the whole call.
+    ///
+    /// Without this, `CompletionResult.model` was built from the *request*: an explicit
+    /// `model` argument comes back out of `resolveModel(explicit:)` unchanged, so the
+    /// requested and served ids were identical by construction. Issue #1 asks for the
+    /// model id to be recorded with every result precisely so results are comparable; an
+    /// echo of the request records nothing an alias, a server-side fallback, or a
+    /// different quantization could contradict.
+    let model: String?
 }
 
 private struct ErrorEnvelope: Decodable {
@@ -418,7 +414,7 @@ actor OmlxClient: OmlxClienting {
         return CompletionResult(
             text: text,
             reasoning: choice.message.reasoning_content,
-            model: resolvedModel,
+            model: Self.servedModel(reported: decoded.model, requested: resolvedModel),
             finishReason: choice.finish_reason,
             completionTokens: decoded.usage?.completion_tokens,
             elapsedSeconds: decoded.usage?.total_time
@@ -426,6 +422,23 @@ actor OmlxClient: OmlxClienting {
     }
 
     // MARK: Internals
+
+    /// Which model id to record: what the server says it served, falling back to what we
+    /// asked for. They usually agree; the times they do not are exactly the times the
+    /// recorded id matters, which is why issue #1 asks for it with every result.
+    ///
+    /// Internal and static so it can be tested. The previous form was an inline
+    /// `decoded.model ?? resolvedModel` at the call site, and reverting it to plain
+    /// `resolvedModel` left the entire suite green — the decode was covered, the line using
+    /// it was not.
+    static func servedModel(reported: String?, requested: String) -> String {
+        // `.whitespacesAndNewlines`, not `.whitespaces`: the latter has no LF, so a server
+        // echoing `"model": "\n"` passed this guard and erased the requested id (round 4).
+        guard let reported, !reported.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return requested
+        }
+        return reported
+    }
 
     private func resolveModel(explicit: String?) async throws -> String {
         if let explicit, !explicit.isEmpty { return explicit }
