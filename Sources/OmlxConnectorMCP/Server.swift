@@ -245,7 +245,7 @@ final class OmlxConnectorServer {
                     so it suits long documents, and takes minutes for one. It takes file paths only. \
                     For a confidential document, read neither file: text that you read has \
                     already been sent to the model that you run on. The reply holds no content. It \
-                    names the pages that failed, were cut off, or have numbers to check. The user \
+                    names the pages or parts that failed, were cut off, or have numbers to check. The user \
                     opens the result. The text of a PDF has to be extracted to a file first; \
                     pdftotext keeps the pages.
                     """,
@@ -719,7 +719,7 @@ final class OmlxConnectorServer {
             },
             "model": model,
             "elapsed_seconds": (Date().timeIntervalSince(start) * 10).rounded() / 10,
-            "note": "If the content is confidential, read neither file. Tell the user where the result is, and which pages failed, were cut off or have numbers to check."
+            "note": "If the content is confidential, read neither file. Tell the user where the result is, and which pages or parts failed, were cut off or have numbers to check."
         ])
     }
 

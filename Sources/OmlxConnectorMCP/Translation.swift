@@ -248,7 +248,8 @@ enum Translation {
         let characters = Array(
             String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
                 (0xFF10...0xFF19).contains(scalar.value) ? Unicode.Scalar(UInt8(scalar.value - 0xFF10 + 0x30)) : scalar
-            })))
+            }))
+        ).map { isDigit($0) ? Character($0.unicodeScalars.first!) : $0 }  // without the circle of `9⃝`
         var found: [Number] = []
         var index = 0
         while index < characters.count {
@@ -268,7 +269,9 @@ enum Translation {
             }
             var digits = String(characters[index..<end])
             var start = index
-            if start > 0, characters[start - 1] == ".", sign(after: start - 1, in: characters) != .none {
+            if start > 0, characters[start - 1] == ".", start < 2 || characters[start - 2] != ".",
+                sign(after: start - 1, in: characters) != .none
+            {
                 start -= 1
                 digits = "." + digits
             }
@@ -291,17 +294,20 @@ enum Translation {
     private static func sign(after position: Int, in characters: [Character]) -> Sign {
         guard position > 0, let scalar = characters[position - 1].unicodeScalars.first else { return .minus }
         let before = characters[position - 1]
-        if isDigit(before) || before == "." || scalar.properties.generalCategory == .closePunctuation { return .none }
+        if isDigit(before) || scalar.properties.generalCategory == .closePunctuation { return .none }
         switch scalar.value {
-        case 0x2E80...0x2FFF, 0x3005...0x3007, 0x3040...0xD7FF, 0xF900...0xFAFF, 0xFF66...0xFFDC, 0x20000...0x3FFFF:
+        case 0x1100...0x11FF, 0x2E80...0x2FFF, 0x3005...0x3007, 0x3040...0xD7FF, 0xF900...0xFAFF, 0xFF66...0xFFDC, 0x20000...0x3FFFF:
             return .unclear
         default:
-            if "%％‰°℃℉".contains(before) { return .unclear }
+            if ".%％‰°℃℉".contains(before) { return .unclear }
             return before.isLetter ? .none : .minus
         }
     }
 
-    private static func isDigit(_ character: Character) -> Bool { ("0"..."9").contains(character) }
+    /// By its first scalar: as a `Character`, a 9 with a mark on it sorts after `"9"`.
+    private static func isDigit(_ character: Character) -> Bool {
+        character.unicodeScalars.first.map { ("0"..."9").contains($0) } ?? false
+    }
 
     // MARK: The page
 

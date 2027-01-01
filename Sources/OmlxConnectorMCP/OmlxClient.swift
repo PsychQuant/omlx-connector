@@ -388,7 +388,7 @@ actor OmlxClient: OmlxClienting {
 
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
     private var cachedFallbackModel: String?
-    private var listedModels: Set<String>?
+    private var listedModels: Task<Set<String>, Error>?
 
     init(
         baseURL: URL,
@@ -501,9 +501,15 @@ actor OmlxClient: OmlxClienting {
     /// asked for or that the server lists: an answer is made from the text and could hold any.
     private func knownModel(_ reported: String, requested: String) async -> String {
         guard reported != requested else { return requested }
-        // Asked once: an answer must not wait for another request every time.
-        if listedModels == nil { listedModels = Set(((try? await listModels()) ?? []).map(\.id)) }
-        return listedModels?.contains(reported) == true ? reported : requested
+        // The request itself is kept, so answers that arrive together share one. A list that
+        // could not be read is not kept.
+        let list = listedModels ?? Task { Set(try await listModels().map(\.id)) }
+        listedModels = list
+        guard let listed = try? await list.value else {
+            if listedModels == list { listedModels = nil }
+            return requested
+        }
+        return listed.contains(reported) ? reported : requested
     }
 
     private func resolveModel(explicit: String?) async throws -> String {

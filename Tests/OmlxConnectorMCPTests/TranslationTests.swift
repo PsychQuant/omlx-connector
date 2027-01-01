@@ -165,6 +165,41 @@ final class TranslationTests: XCTestCase {
         }
     }
 
+    func testTheListOfModelsIsAskedForOnceAndAgainAfterAnError() async throws {
+        final class Lists: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func next() -> Int { lock.withLock { count += 1; return count } }
+            var total: Int { lock.withLock { count } }
+        }
+        let lists = Lists()
+        let server = try FakeHTTPServer { request in
+            guard request.path.contains("status") else {
+                return .init(
+                    status: 200,
+                    body: #"{"model":"listed","choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}"#)
+            }
+            guard lists.next() > 1 else { return .init(status: 503, body: "") }
+            Thread.sleep(forTimeInterval: 0.2)  // Long enough for the other answers to arrive.
+            return .init(status: 200, body: #"{"models":[{"id":"listed"}]}"#)
+        }
+        defer { server.stop() }
+        let client = OmlxClient(
+            baseURL: URL(string: "http://127.0.0.1:\(server.port)")!, timeout: 30, configuredModel: "asked")
+        @Sendable func name() async throws -> String {
+            try await client.complete(
+                prompt: "x", system: nil, model: nil, maxTokens: 1, temperature: 0, thinking: false).model
+        }
+        let first = try await name()
+        XCTAssertEqual(first, "asked")
+        let names = try await withThrowingTaskGroup(of: String.self) { group in
+            for _ in 0..<4 { group.addTask { try await name() } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        XCTAssertEqual(names, Array(repeating: "listed", count: 4))
+        XCTAssertEqual(lists.total, 2)
+    }
+
     // spectra-scenario: file-translation / A document is translated / a text without pages
     func testATextWithoutFormFeedsIsDividedIntoParts() async throws {
         let paragraph = String(repeating: "word ", count: 300) + "\n\n"  // 1502 characters
@@ -185,7 +220,8 @@ final class TranslationTests: XCTestCase {
             XCTAssertTrue(html.contains("<h2>\(heading)</h2>"), heading)
         }
         XCTAssertFalse(html.contains("<h2>Page 4"))
-        XCTAssertTrue(html.contains("No text here."))
+        let pages = html.components(separatedBy: "<h2>").dropFirst()
+        XCTAssertEqual(pages.map { $0.contains("No text here.") }, [false, true, false, false])
         let count = await model.requests.count
         XCTAssertEqual(count, 3)
     }
@@ -276,7 +312,7 @@ final class TranslationTests: XCTestCase {
         let text = (["good", "late"] + (3...40).map(String.init)).joined(separator: "\u{0C}")
         let result = try await translate(text, with: model)
         XCTAssertFalse(result.failed, result.reply)
-        XCTAssertEqual((try fields(result.reply)["failed"] as? [String])?.count, 38)
+        XCTAssertEqual(try fields(result.reply)["failed"] as? [String], (3...40).map(String.init))
         let html = try XCTUnwrap(result.html)
         XCTAssertTrue(html.contains("T:good") && html.contains("T:late") && html.contains("Not translated: Not sent"))
         let count = await model.requests.count
@@ -458,7 +494,8 @@ final class TranslationTests: XCTestCase {
             ("95% CI [-0.45, 0.12] (-0.3)", "95% CI [0.45, 0.12] (0.3)", ["-0.45", "-0.3"]),
             ("ＣＯＶＩＤ-19, số-5, （2019）-7", "19, 5, 2019, 7", []),
             ("［2019］-7 〈2019〉-7", "2019 to 7, 2019 to 7", []), ("N = １２", "N = 12", []), ("１\u{20DD} １\u{FE0F}", "1\u{20DD} 1\u{FE0F}", []),
-            ("N = １２", "N = 13", ["12"]),
+            ("N = １２", "N = 13", ["12"]), ("９\u{20DD} 9\u{20DD}", "8", ["9"]), ("１ １\u{20DD}", "1 1\u{20DD}", []),
+            ("change...−5", "change 5", ["-5"]), ("value.-5", "value 5", []), ("\u{1100}−5", "5", ["-5"]),
             ("為−0.45", "0.45", ["-0.45"]), ("-0.45", "為−0.45", []),
             ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]

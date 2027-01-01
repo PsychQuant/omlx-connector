@@ -122,8 +122,8 @@ cap truncates the answer before it starts.
 instructions that stop the model from prefacing its answer with commentary.
 
 **`local_translate` is for documents.** It takes a text file and writes an HTML file with
-both languages side by side. It takes minutes for a long one. The reply lists the pages that
-failed (`failed`), whose end is missing (`cut_off`) and whose numbers have to be compared
+both languages side by side. It takes minutes for a long one. The reply lists the pages or
+parts that failed (`failed`), whose end is missing (`cut_off`) and whose numbers have to be compared
 (`check_numbers`): pass these on to the user. Check with `local_models` that the model is a
 general one, not one for OCR or speech, and name it.
 

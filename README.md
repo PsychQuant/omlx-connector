@@ -143,7 +143,7 @@ The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folde
 fine), because programs take settings from such files. On a disk without access rights, such as
 exFAT, others who use the disk can read the file. `local_classify` writes JSON with the
 category in it. `local_translate` writes an HTML page, and its reply also
-[counts and lists pages](#translating-a-document). The other tools write the plain result.
+[counts and lists pages and parts](#translating-a-document). The other tools write the plain result.
 
 What this does not do:
 
