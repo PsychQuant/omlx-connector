@@ -21,9 +21,10 @@ enum MCPIdentity {
         """
         \(name) \(AppVersion.current) — delegate work to local models on oMLX
 
-        Sends text tasks to an oMLX server running on this machine. To keep a text from
-        the cloud model that calls the tools, give them the path of a file: text in a
-        tool call has already been sent to that model.
+        Sends text tasks to an oMLX server: by default one on this machine, or one on
+        another Mac you own (see the README). To keep a text from the cloud model that
+        calls the tools, give them the path of a file: text in a tool call has already
+        been sent to that model.
 
         This is usage 2 — Claude answers you and hands selected work to a local
         model. For usage 1, where the local model is the agent itself, run
@@ -43,7 +44,7 @@ enum MCPIdentity {
                             stays on hardware you own.
           OMLX_TOKEN        API key of the oMLX server, if it requires one. Sent only to
                             the address in OMLX_BASE_URL, and to another machine only
-                            over https.
+                            over https or through an SSH forward.
           OMLX_MODEL        Default model id. If unset, the server picks the first
                             model reported by /v1/models at call time.
           OMLX_TIMEOUT      Per-request timeout in seconds (default: \(Int(OmlxConfig.defaultTimeout))).

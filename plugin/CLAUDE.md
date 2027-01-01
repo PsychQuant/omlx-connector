@@ -13,12 +13,13 @@ For **when** to delegate, see the `local-delegation` skill — it carries the te
 assumes: the architecture, and the limits that decide whether delegation is even
 possible.
 
-## What stays on this machine, and what does not
+## What Claude sees, and what it does not
 
 Claude is a cloud model. Text in a tool call, and text in a reply, has reached it. Content
-stays on this machine only when the tools get `input_path` and `output_path` and nobody
+stays away from it only when the tools get `input_path` and `output_path` and nobody
 shows Claude the two files. In that case do not read either file, and let the user open the
-result.
+result. The content goes to the oMLX that the user configured: on this machine, or on another
+Mac of theirs.
 
 ## Two arrangements, both shipped here
 
@@ -31,7 +32,7 @@ frequently confused for each other. The axis is **who answers the user**.
 | Who answers | the local model | Claude |
 | The local model is | the agent itself | a tool Claude calls |
 | Claude present | no | yes |
-| Works offline | yes | no |
+| Works offline | yes, when oMLX runs on this Mac | no |
 
 When a user asks "what can the local model do", establish which arrangement they
 mean before answering. Capability measured under usage 1 does not transfer: usage 1
@@ -76,6 +77,9 @@ Unload when done:
 curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
+If `OMLX_BASE_URL` is set, use that address. If oMLX has an API key, this needs an
+`Authorization: Bearer` header: let the user run it then.
+
 **Quality floor.** Smaller models fail in ways that are easy to miss because the
 output still reads fluently. Two observed on a 0.6B model: Traditional and
 Simplified Chinese mixed within one sentence when Traditional was requested; and
@@ -95,6 +99,8 @@ paths does not return it.
 ## When the server is not running
 
 Every tool fails with a message naming the fix (`open -a oMLX`, or `omlx start`).
+If the user's oMLX is on another Mac, the SSH forward to it
+may be down instead. Ask before you start an oMLX here: it could take the port of the forward.
 If oMLX is not installed at all, say so plainly. **Do not quietly fall back to
 processing the content yourself** — the user chose these tools precisely so that the
 content would not reach a cloud API, and silently doing it anyway defeats the reason

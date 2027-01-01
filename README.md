@@ -22,7 +22,7 @@ The question that separates them is **who answers you**.
 | **Who answers you** | **the local model** | **Claude** |
 | The local model is | the agent itself | a tool the agent calls |
 | Claude involved? | no | yes |
-| Works offline | yes | no (the agent still needs the network) |
+| Works offline | yes, when oMLX runs on this Mac | no (the agent still needs the network) |
 | What you give up | frontier-model reasoning | nothing, except latency on the delegated part |
 
 Both arrive together. Installing the plugin puts `omlx-claude` on your `PATH` and
@@ -150,6 +150,8 @@ What this does not do:
   tells it not to; a hook that refuses it is planned
   ([#49](https://github.com/PsychQuant/omlx-connector/issues/49)).
 - It does not take back a text that is already in the conversation.
+- It does not know where a port leads. If you use
+  [an oMLX on another Mac](#using-an-omlx-on-another-mac-you-own), the text goes to that Mac.
 - It is not a way to give the agent less access. The tools read any file that you can read,
   also one that Claude Code is set to refuse. An agent could have a copy written and read
   that. It can also have a new file written, with text that it asked the model for. Allow
@@ -184,10 +186,18 @@ property that depends on nobody mis-editing a config file is not a privacy prope
 Only plain spellings count as this machine: `127.0.0.1` (or another 127.x.x.x address
 written as four plain decimal numbers), `localhost` and `[::1]`. So `127.example.com`,
 `0127.0.0.1` and `127.1` are refused, and a redirect from the server to a refused host is
-not followed. `OMLX_ALLOW_REMOTE=1` exists for the one legitimate exception — an oMLX
-instance on another machine you own — and requires a deliberate act to enable. It covers
-only the host you name in `OMLX_BASE_URL`: a redirect from that host is followed to the
-same host or back to this machine, and refused to any other host.
+not followed.
+
+For an oMLX on another Mac you own, use an SSH forward: see
+[Using an oMLX on another Mac you own](#using-an-omlx-on-another-mac-you-own). The check then
+passes, because the forward has an address on this machine, and **the text still goes to the
+other Mac**. `OMLX_ALLOW_REMOTE=1` is the other way, and requires a deliberate act to enable. It
+sends to an address on the network, and that section says what it costs.
+
+For the MCP server the setting covers only the host you name in `OMLX_BASE_URL`: a redirect from
+that host is followed to the same host or back to this machine, and refused to any other host. For
+`omlx-claude` it covers whichever host that command finds: `--host`, `OMLX_URL`, `OMLX_HOST`, or
+the one in the oMLX settings. Look at those before you set it.
 
 The two commands share **one** implementation of this, `LoopbackPolicy` in
 `OmlxConnectorCore`. `omlx-claude` once shipped without any loopback check, and a second copy
@@ -198,7 +208,8 @@ such an address can name two machines.
 ## Requirements
 
 - macOS 14+, Apple silicon
-- [oMLX](https://github.com/jundot/omlx) running locally, with at least one model
+- [oMLX](https://github.com/jundot/omlx) running, with at least one model: on this Mac, or on
+  [another Mac you own](#using-an-omlx-on-another-mac-you-own)
 - Swift 5.9+ to build from source
 
 ## Install
@@ -219,11 +230,11 @@ Download `omlx-connector-<version>.mcpb` from
 [Releases](https://github.com/PsychQuant/omlx-connector/releases/latest) and open it.
 The bundle carries the signed binary, so there is nothing else to install.
 Its settings have one field, **oMLX base URL** (default `http://127.0.0.1:8000`),
-passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port,
-such as an SSH forward. Include the `http://`; a value without a scheme stops the
+passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port. Include the `http://`; a value without a scheme stops the
 server at startup. An empty field means the default, and the loopback rule above
 still applies to whatever is entered. With an SSH forward, the text goes to the
-machine at the other end of it (see [PRIVACY.md](mcpb/PRIVACY.md)).
+machine at the other end of it (see [PRIVACY.md](mcpb/PRIVACY.md)), and if that oMLX has a key,
+as it should, the bundle [cannot use it yet](#using-an-omlx-on-another-mac-you-own).
 
 ### Manual
 
@@ -378,12 +389,15 @@ unload between sessions:
 curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
+If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
+`-H "Authorization: Bearer $OMLX_TOKEN"`.
+
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
-| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
+| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
@@ -401,7 +415,8 @@ server:
 - **Codex**: add `env = { OMLX_TOKEN = "..." }` to the server in `~/.codex/config.toml`. The
   same caution applies.
 - **Claude Desktop**: the bundle has no field for the key yet
-  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). Use the setting below.
+  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). When oMLX runs on this Mac, use
+  the setting below.
 
 To keep the key out of files, store it in the macOS keychain once, and read it from there in
 your shell profile. The first command asks for the key:
@@ -419,7 +434,7 @@ What follows is about the MCP server.
 
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
-not get it, and another machine gets it only over `https`. When oMLX refuses a request, the
+not get it, and another machine gets it only over `https` or through an SSH forward. When oMLX refuses a request, the
 error says whether the key is missing, wrong or was held back.
 
 Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
@@ -429,6 +444,131 @@ file also holds the key.
 
 `127.0.0.1` is the default rather than `localhost` because the latter can resolve to
 `::1` first, which a server bound only to IPv4 will refuse.
+
+## Using an oMLX on another Mac you own
+
+The model can run on a second Mac, for example one with more memory. Call the Mac where you
+work **A** and the Mac with oMLX **B**. Leave oMLX on B listening on `127.0.0.1` only, which is
+its default, and bring that port to A over SSH. Both usages then work, and oMLX on B is not open
+to the network.
+
+**The text leaves A.** It travels inside the SSH connection and is processed on B. The
+connector cannot see this: to it, the near end of the forward is an address on this machine. Use
+it only between machines you control.
+
+The Claude Desktop bundle cannot be used this way yet, because it has no field for the key
+([#22](https://github.com/PsychQuant/omlx-connector/issues/22)).
+
+### Setup
+
+1. **On B**, set an API key in oMLX, and turn on Remote Login (System Settings, General,
+   Sharing).
+2. **On A**, forward the port. The last `B` is the name or address that you give to `ssh`, and the
+   last `8000` is the port of oMLX on B:
+
+   ```bash
+   ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:8000:127.0.0.1:8000 B
+   ```
+
+   The command prints nothing and keeps running.
+
+   If oMLX is installed on A, which `omlx-claude` needs, its app starts a server there too, usually
+   on port 8000. If you do not need that server, stop it and turn off "Automatically start server
+   on launch" in the app. To keep it, use `-L 127.0.0.1:8001:127.0.0.1:8000`, and 8001 in place of
+   8000 in the next steps.
+3. **On A**, put the key of B in `OMLX_TOKEN`, as in
+   [oMLX with an API key](#omlx-with-an-api-key). If the key of an oMLX on A is in your keychain
+   already, use another name than `omlx-api-key` for this one, in both commands there.
+
+   For the MCP tools with port 8001, also set `OMLX_BASE_URL=http://127.0.0.1:8001` in the same
+   place. The tools then use B, and no longer the oMLX on A.
+4. Check the MCP tools. If you want only `omlx-claude`, go on to step 5. The terminal needs what you
+   set in step 3: if it is only in `~/.claude/settings.json`, export it first.
+
+   ```bash
+   OmlxConnectorMCP --ping
+   ```
+
+   Then restart Claude Code and have it call `local_models`, which must list the models of B.
+5. Start `omlx-claude` with the key and the port. `OMLX_TOKEN` has to be set in this terminal as
+   well:
+
+   ```bash
+   omlx-claude --api-key "$OMLX_TOKEN" --host 127.0.0.1 --port 8000 --model <model on B>
+   ```
+
+`omlx-claude` needs the `omlx` command on A and on your `PATH`, but no server running there. The
+command comes with the oMLX app, in `~/.omlx/bin`, or with Homebrew. Some more about it:
+
+- Give it the key with `--api-key`. With `OMLX_TOKEN` alone, `omlx launch` cannot list the models
+  of B ([#64](https://github.com/PsychQuant/omlx-connector/issues/64)).
+- Name the port even when it is 8000. Otherwise the command takes the port from the oMLX settings
+  of A, and the session may run on A.
+- Models for the Opus, Sonnet and Haiku tiers that are saved in the oMLX settings of A are used as
+  well. If B does not have them, name others with `--opus`, `--sonnet` and `--haiku`.
+
+### What to know
+
+- When the forward is down, the error says to start oMLX, or that oMLX did not answer in time.
+  Check the forward first. An oMLX that you start on A can take its port.
+- While the forward is down, another program on A can listen on its port, and would then get the
+  text and the key. The connector cannot tell the difference.
+- oMLX on B keeps a cache of what it has read on its disk, governed by the oMLX settings there.
+- Keep the key. Without one, or with "Disable All Authentication" or "Allow Inference Without API
+  Key" turned on in oMLX, every program on A and B can use the model, and so may a web page that
+  is open in a browser there. Without a key, or with the first setting, programs can take over the
+  admin page too. This also holds when an error message suggests to let oMLX skip the check.
+
+### Why not `OMLX_ALLOW_REMOTE=1`
+
+That setting lets both commands send to an address on the network, so oMLX on B has to listen
+there, and everyone on that network can reach it.
+
+- `omlx-claude` can use only `http`. The text and the key travel unencrypted.
+- The MCP server never sends the key to another machine over `http`. **It can still send the
+  text**, unencrypted, before oMLX refuses the request
+  ([#66](https://github.com/PsychQuant/omlx-connector/issues/66)). So give it only an `https`
+  address, with a certificate that A trusts.
+- With `https` turned on, oMLX offers `http` only on B itself. So one oMLX cannot serve both
+  commands in this way.
+
+<details>
+<summary>Keeping the forward up with a LaunchAgent</summary>
+
+Log in to B with a key that needs no passphrase typed in, and connect once by hand, so that the
+host key of B is known. Stop a forward that you started by hand. Save this on A as
+`~/Library/LaunchAgents/local.omlx-forward.plist`, with the name of B in place of `B`. If you use
+port 8001, change the first `8000` in the line with `-L` to `8001`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.omlx-forward</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/ssh</string>
+    <string>-N</string>
+    <string>-o</string><string>BatchMode=yes</string>
+    <string>-o</string><string>ExitOnForwardFailure=yes</string>
+    <string>-o</string><string>ServerAliveInterval=30</string>
+    <string>-L</string><string>127.0.0.1:8000:127.0.0.1:8000</string>
+    <string>B</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+</dict>
+</plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.omlx-forward.plist   # start
+launchctl bootout gui/$(id -u)/local.omlx-forward                                  # stop
+```
+
+</details>
 
 ## Signing & notarization
 
