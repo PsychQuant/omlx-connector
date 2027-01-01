@@ -450,13 +450,40 @@ final class OmlxConnectorServer {
         let reply = norm(raw)
         if let exact = categories.first(where: { norm($0) == reply }) { return exact }
 
-        let contained = categories.filter { raw.localizedCaseInsensitiveContains($0) }
+        // A label counts only as a whole word: "I cannot say" does not name the label "no".
+        // Scripts without spaces between words have no such boundary, so there the label only
+        // has to occur.
+        let contained = categories.filter { containsWholeLabel($0, in: raw) }
         let distinct = contained.filter { candidate in
             !contained.contains { other in
                 other != candidate && other.localizedCaseInsensitiveContains(candidate)
             }
         }
         return distinct.count == 1 ? distinct[0] : nil
+    }
+
+    private static func containsWholeLabel(_ label: String, in text: String) -> Bool {
+        func joinsWords(_ character: Character?) -> Bool {
+            guard let character, character.isLetter || character.isNumber else { return false }
+            // Han, kana, Thai, Lao, Khmer and Burmese are written without spaces.
+            return !character.unicodeScalars.contains {
+                switch $0.value {
+                case 0x0E00...0x0EFF, 0x1000...0x109F, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x9FFF,
+                     0xF900...0xFAFF, 0x20000...0x3FFFF: return true
+                default: return false
+                }
+            }
+        }
+        var start = text.startIndex
+        while let found = text.range(of: label, options: .caseInsensitive, range: start..<text.endIndex) {
+            let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
+            let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
+            if !(joinsWords(before) && joinsWords(label.first)), !(joinsWords(after) && joinsWords(label.last)) {
+                return true
+            }
+            start = text.index(after: found.lowerBound)
+        }
+        return false
     }
 
     private func handleClassify(_ args: [String: Value]) async throws -> String {

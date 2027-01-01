@@ -166,6 +166,18 @@ def checkable_text(payload):
     return payload.get("text") or "", "text"
 
 
+# oMLX does not report the quantization of a model, so it is read from the name of the model
+# that answered. None means that the name does not say, not that the model is unquantized.
+_QUANTIZATION = re.compile(
+    r"(?<![A-Za-z0-9])(?:\d{1,2}bit|oQ\d[A-Za-z0-9+]*|MXFP\d|Q\d(?:_[A-Z0-9]+)*|bf16|fp16|fp8)(?![A-Za-z0-9])",
+    re.IGNORECASE)
+
+
+def quantization(model_id):
+    found = _QUANTIZATION.findall(model_id or "")
+    return "-".join(found) or None
+
+
 def cmd_score(args):
     case = load_case(args.case_file, args.index)
     response = json.load(sys.stdin)
@@ -177,6 +189,7 @@ def cmd_score(args):
         "tool": case["tool"],
         "model_requested": args.model_requested or None,
         "model": None,
+        "quantization": None,
         "elapsed_seconds": None,
         "finish_reason": None,
         "text": None,
@@ -195,6 +208,7 @@ def cmd_score(args):
     }
     if payload is not None:
         row["model"] = payload.get("model")
+        row["quantization"] = quantization(row["model"])
         row["elapsed_seconds"] = payload.get("elapsed_seconds")
         # Present only when the model did NOT stop on its own — a reply cut off at the
         # token limit is a different finding from a reply that ignored the instruction,

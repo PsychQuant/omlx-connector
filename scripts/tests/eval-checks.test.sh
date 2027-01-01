@@ -100,7 +100,7 @@ FAKE_PID=""
 # a message, not a pass with a footnote. Round 4 also found that the fake-oMLX block
 # contributed exactly one unit to the count whether it ran or skipped, so the only test able
 # to see the served-model call site could vanish silently.
-EXPECTED_CASES=348       # updated ON PURPOSE when a case is added or removed — see the tail
+EXPECTED_CASES=354       # updated ON PURPOSE when a case is added or removed — see the tail
 finish_suite() {
     local rc=0
     [ -n "$FAKE_PID" ] && kill "$FAKE_PID" 2>/dev/null
@@ -188,6 +188,19 @@ verdict "sentence_count counts 。 as a terminator" not-ok sentence_count '{"max
     '會議訂下了期限。兩個人反對。表決通過。紀錄如下。'
 verdict "sentence_count does not split on a decimal point" ok sentence_count '{"max":1}' \
     'The threshold was set at 0.05 for this analysis.'
+# Round 7: these were counted as extra sentences, so a reply that kept to the limit failed.
+verdict "sentence_count does not split on a decimal without a leading zero" ok sentence_count '{"max":1}' \
+    'The correlation was .31 in the second sample.'
+verdict "sentence_count does not split on a dotted name" ok sentence_count '{"max":1}' \
+    'The fix is in scripts/eval/check.py and in Node.js itself.'
+verdict "sentence_count does not count list numbers" ok sentence_count '{"max":2}' \
+    '1. The deadline moved to April.
+2. Funding was approved.'
+verdict "sentence_count still counts the sentences of a list" not-ok sentence_count '{"max":1}' \
+    '1. The deadline moved to April.
+2. Funding was approved.'
+verdict "a number at the end of a sentence still ends it" not-ok sentence_count '{"max":1}' \
+    'The team grew to 12. Nobody left.'
 
 # ── no_preamble ───────────────────────────────────────────────────────────────────
 # The server sends outputOnlyRule as its system prompt (Sources/OmlxConnectorMCP/Server.swift).
@@ -888,10 +901,10 @@ if [ -n "$CANARY_MODE" ]; then exit 0; fi
 # blind families:
 #   1. everything after the canary exit below never runs in canary mode at all — the
 #      rpc.py score / summarize / complete / append cases, run.sh end-to-end, the manifest,
-#      the served-model call site (78 of 348 assertions);
+#      the served-model call site (79 of 354 assertions);
 #   2. assertions that check an EXIT CODE or a table's MEMBERSHIP rather than a verdict —
 #      usage64(), guard(), the probe-coverage and add-direction checks — run in canary mode
-#      but pass under every mutant (90 of 348).
+#      but pass under every mutant (90 of 354).
 #   The numbers are measured at the same time as EXPECTED_CASES and go stale the moment it
 #   moves: round 6 declared round 5's (62 + 23 of 248) beside a count of 326, and round 7
 #   re-measured them here and left the README's copy of the canary constants stale. This
@@ -905,9 +918,9 @@ if [ -n "$CANARY_MODE" ]; then exit 0; fi
 # next layer would be a second mutant family for rpc.py and a guard for canary(), and the
 # layer after that is the same question again. A suite cannot be immune to someone with
 # write access to it; this file stops at saying precisely where that immunity ends.
-CANARY_ALWAYS_OK=99
-CANARY_ALWAYS_NOTOK=81
-CANARY_OFF_BY_ONE=8
+CANARY_ALWAYS_OK=101
+CANARY_ALWAYS_NOTOK=84
+CANARY_OFF_BY_ONE=10
 
 canary() {  # canary <label> <mutant-path> <expected fails>
     local label="$1" mutant="$2" want="$3" got
@@ -1099,6 +1112,21 @@ if [ "$unm" = "False False" ]; then
     PASS=$((PASS + 1))
 else
     echo "  FAIL — unmatched classify row was '$unm', expected 'False False'"; FAIL=$((FAIL + 1))
+fi
+
+# Issue #1 asks for the quantization with every result, and it was only there as part of the name.
+quant=$(PYTHONPATH="$(dirname "$RPC")" python3 - <<'PY'
+import rpc
+names = ["mlx-community--Qwen3-0.6B-4bit", "Qwen3.6-35B-A3B-OptiQ-4bit-REAP-19B", "Qwen3.8-27B-oQ4e-mtp",
+         "gpt-oss-20b-MXFP4-Q8", "GLM-4.1V-9B-Thinking-5bit", "llama-3-70b-instruct", None]
+print([rpc.quantization(name) for name in names])
+PY
+)
+if [ "$quant" = "['4bit', '4bit', 'oQ4e', 'MXFP4-Q8', '5bit', None, None]" ]; then
+    echo "  ok   — the quantization is read from the model id, and is null when the id does not say"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL — quantization gave $quant"; FAIL=$((FAIL + 1))
 fi
 
 # RED-first: an error row dropped model_requested on the default path AND recorded no

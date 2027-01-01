@@ -22,6 +22,9 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 - An address that could be read in two ways, such as `0127.0.0.1` or `127.1`, is refused even with
   `OMLX_ALLOW_REMOTE=1`, and the message says how to write it. (#20)
+- `local_classify` matches a label only as a whole word, so a reply such as "I cannot say" no longer
+  counts as the label "no". A reply that names two of your labels is `matched: false`, where the
+  first one used to win. The `model` field of every tool reports the model that answered. (#1)
 - `bin/claude-local` only forwards to `omlx-claude` now, and is removed in 0.5.0. (#2)
 - The descriptions no longer say that text passed to the tools stays on this machine. The cloud
   model that makes the call has already seen it. **If you used the tools for confidential text,

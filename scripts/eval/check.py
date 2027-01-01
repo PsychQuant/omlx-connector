@@ -39,12 +39,16 @@ class Parser(argparse.ArgumentParser):
         sys.exit(EX_USAGE)
 
 # ── sentence_count ───────────────────────────────────────────────────────────────
-# Deliberately simple, and its limits are stated rather than papered over. A `.`
-# flanked by digits is a decimal, not a terminator; runs like "?!" or "…" count once.
+# Deliberately simple, and its limits are stated rather than papered over. A `.` with a
+# letter or digit right after it is inside a number or a name (`0.05`, `.5`, `check.py`), and
+# the one of a list marker at the start of a line (`1. `) ends nothing; runs like "?!" or "…"
+# count once.
 # What it does NOT know: abbreviations ("Dr. Chen" reads as two sentences), ellipses
 # used mid-clause, or a model that writes one enormous comma-spliced sentence. A check
 # whose failure modes are written down beats one that pretends to be exact.
 _TERMINATORS = ".!?。！？…"
+_JOINED = re.compile(r"\.[A-Za-z0-9]")
+_LIST_MARKER = re.compile(r"(?:^|\n)[ \t>*_]*(?:\d{1,3}|[A-Za-z])\.$")
 
 # Characters that can legitimately follow a sentence's own terminator: quotes, brackets,
 # markdown emphasis, whitespace. Anything left after stripping these is a real clause.
@@ -54,6 +58,7 @@ _CLOSERS = "\"'\u201c\u201d\u2018\u2019\u300d\u300f\uff09)\u300b\u3009\u3011]}*_
 def sentence_count(text):
     n = 0
     i = 0
+    end = 0  # where the last counted sentence ended
     chars = text
     length = len(chars)
     while i < length:
@@ -61,14 +66,14 @@ def sentence_count(text):
         if c not in _TERMINATORS:
             i += 1
             continue
-        # A decimal point: digit before AND digit after. Not a sentence boundary.
-        if c == "." and i > 0 and chars[i - 1].isdigit() and i + 1 < length and chars[i + 1].isdigit():
+        if c == "." and (_JOINED.match(chars, i) or _LIST_MARKER.search(chars, 0, i + 1)):
             i += 1
             continue
         n += 1
         # Collapse a run of terminators ("?!", "...") into the one boundary it is.
         while i < length and chars[i] in _TERMINATORS:
             i += 1
+        end = i
     # Trailing content with no terminator is still a sentence — small models often
     # drop the final full stop, and counting that as zero would flatter them.
     #
@@ -79,7 +84,7 @@ def sentence_count(text):
     # this file's own script_purity comment calls the more damaging one. The four
     # fixtures in the suite all ended on a bare terminator or a word, so none of them
     # could see it.
-    tail = re.split("[" + re.escape(_TERMINATORS) + "]", text)[-1]
+    tail = text[end:]
     if tail.strip(_CLOSERS):
         n += 1
     return n

@@ -160,8 +160,9 @@ thought you closed has moved one layer out.
 
 A check whose failure modes are written down beats one that pretends to be exact.
 
-- **`sentence_count`** treats `.!?。！？…` as terminators, skips a `.` flanked by digits
-  (so `0.05` is not two sentences), and collapses runs. It does **not** know
+- **`sentence_count`** treats `.!?。！？…` as terminators, skips a `.` inside a
+  number or a name (`0.05`, `.5`, `check.py`) and the one of a list marker (`1. `), and
+  collapses runs. It does **not** know
   abbreviations — "Dr. Chen" reads as two — nor a single comma-spliced sentence that
   should have been three.
 - **`no_preamble`** matches known *openers*, anchored at the start. A lead-in buried
