@@ -108,13 +108,13 @@ enum LauncherIdentity {
         this machine, turns on a cloud provider switch (CLAUDE_CODE_USE_BEDROCK and its
         siblings, which this launch otherwise asserts off), sets a no_proxy without the
         server's address, names a policyHelper, or cannot be read the way Claude Code
-        reads it. Of its other keys, those that change what this launch or oMLX
-        sets are named at launch. The rest are not, telemetry that exports the
-        conversation included. Read here: managed-settings.json, managed-
-        settings.d/*.json and the com.anthropic.claudecode MDM profile.
-        Not readable here: server-managed settings from the claude.ai
-        console — Claude Code's documentation says it skips them when ANTHROPIC_BASE_URL
-        points somewhere other than Anthropic's API, as this launch's does.
+        reads it. Of its other keys, those that change what this launch or oMLX sets are
+        named at launch. The rest are not, telemetry that exports the conversation
+        included. Read here: managed-settings.json, managed-settings.d/*.json and the
+        com.anthropic.claudecode MDM profile. Not readable here: server-managed settings
+        from the claude.ai console — Claude Code's documentation says it skips them when
+        ANTHROPIC_BASE_URL points somewhere other than Anthropic's API, as this launch's
+        does.
 
         Not checked: how Claude Code is signed in. An organisation can have its users sign
         in to a gateway or a provider of its own, and this has not been tried with such an
