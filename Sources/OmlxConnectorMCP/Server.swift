@@ -77,7 +77,7 @@ final class OmlxConnectorServer {
             Tool(
                 name: "local_summarize",
                 description: """
-                    Summarize text with a model running on this machine. \(confidentialityNote) \
+                    Summarize text with a local model. \(confidentialityNote) \
                     Slower than summarizing directly (seconds, and up to a minute if the model \
                     has to load), so prefer it for content that requires it rather than for speed.
                     """,
@@ -117,8 +117,7 @@ final class OmlxConnectorServer {
             Tool(
                 name: "local_rewrite",
                 description: """
-                    Rewrite text according to an instruction, with a model running on this \
-                    machine. Suited to cleaning up ASR transcripts, fixing recognition errors, \
+                    Rewrite text according to an instruction, with a local model. Suited to cleaning up ASR transcripts, fixing recognition errors, \
                     adjusting tone, or reformatting. \(confidentialityNote) Give the instruction \
                     in the same spirit you would give a human editor.
                     """,
@@ -153,8 +152,7 @@ final class OmlxConnectorServer {
             Tool(
                 name: "local_classify",
                 description: """
-                    Assign text to one of a set of categories, with a model running on this \
-                    machine: routing messages, tagging transcript segments, sorting records. \
+                    Assign text to one of a set of categories, with a local model: routing messages, tagging transcript segments, sorting records. \
                     \(confidentialityNote) With a file, the output file holds the category as JSON, and the \
                     reply does not name it.
                     """,
@@ -185,7 +183,7 @@ final class OmlxConnectorServer {
             Tool(
                 name: "local_complete",
                 description: """
-                    Send an arbitrary prompt to a model running on this machine. With \
+                    Send an arbitrary prompt to a local model. With \
                     input_path, the text of that file follows the prompt, and the answer goes to \
                     output_path. \(confidentialityNote) The escape \
                     hatch for local work that the task-specific tools do not cover; prefer \

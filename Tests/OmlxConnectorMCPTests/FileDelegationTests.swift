@@ -420,6 +420,16 @@ final class FileDelegationTests: XCTestCase {
         }
     }
 
+    /// The model can be on another Mac of the user's: the address can be the near end of an SSH
+    /// forward, which this server cannot see (#26).
+    func testNoDescriptionSaysWhereTheModelRuns() throws {
+        for tool in OmlxConnectorServer.defineTools() {
+            let description = try XCTUnwrap(tool.description)
+            XCTAssertFalse(description.contains("this machine"), tool.name)
+        }
+        XCTAssertFalse(MCPIdentity.helpMessage.contains("running on this machine"))
+    }
+
     // spectra-scenario: file-delegation / An agent reads the tool list / the tool list
     func testDescriptionsSayWhatTheTextFormDoesNotProtect() throws {
         let tools = OmlxConnectorServer.defineTools().filter { Self.fileTools.keys.contains($0.name) }

@@ -13,12 +13,13 @@ For **when** to delegate, see the `local-delegation` skill — it carries the te
 assumes: the architecture, and the limits that decide whether delegation is even
 possible.
 
-## What stays on this machine, and what does not
+## What Claude sees, and what it does not
 
 Claude is a cloud model. Text in a tool call, and text in a reply, has reached it. Content
-stays on this machine only when the tools get `input_path` and `output_path` and nobody
+stays away from it only when the tools get `input_path` and `output_path` and nobody
 shows Claude the two files. In that case do not read either file, and let the user open the
-result.
+result. The content goes to the oMLX that the user configured: on this machine, or on another
+Mac of theirs.
 
 ## Two arrangements, both shipped here
 

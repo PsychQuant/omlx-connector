@@ -6,7 +6,8 @@ description: Use when about to process content that may not be safe to send to a
 # Delegating work to a local model
 
 You have `local_summarize`, `local_rewrite`, `local_classify`, `local_complete`, and
-`local_models` available. They run on a model on this machine via oMLX.
+`local_models` available. They run on a local model via oMLX: on this machine, or on another
+Mac of the user's if they set that up.
 
 **You are a cloud model. Text that you have read has already left this machine.** So has
 text that you write into a tool call, and text in a reply. The tools take their input in
@@ -143,7 +144,7 @@ outcome the user was trying to avoid.
 These tools delegate one piece of work at a time, and you remain the agent — which
 means the material passes through your context on the way in and out. That is fine
 for a transcript to summarize, and wrong for a whole session's work on material that
-must not leave the machine at all.
+must not reach a cloud model at all.
 
 For that, the same module ships the other arrangement: **`omlx-claude`** runs Claude
 Code itself on the local model, so nothing reaches a cloud API for the whole session.

@@ -3,6 +3,14 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Changed
+
+- The README says how to use an oMLX on another Mac you own, over an SSH forward. (#23)
+- The descriptions of the tools no longer say that the model runs on this machine: with such a
+  forward it does not. (#26)
+
 ## 0.4.0 (2027-01-01)
 
 ### Added
