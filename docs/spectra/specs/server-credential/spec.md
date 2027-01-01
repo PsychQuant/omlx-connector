@@ -123,13 +123,16 @@ When there is a key, the server SHALL send it as `Authorization: Bearer <key>` w
 source: idd-66-no-text-when-key-held-back
 updated: 2027-01-01
 code:
+  - Sources/OmlxConnectorMCP/main.swift
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - README.md
+  - Sources/OmlxConnectorMCP/Identity.swift
+  - Tests/OmlxConnectorMCPTests/LoopbackGateTests.swift
+  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
   - CHANGELOG.md
   - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
-  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
-  - CLAUDE.md
   - mcpb/PRIVACY.md
-  - README.md
-  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - CLAUDE.md
 -->
 
 ---
@@ -182,13 +185,16 @@ When oMLX answers with status 401, the server SHALL report one of three causes a
 source: idd-66-no-text-when-key-held-back
 updated: 2027-01-01
 code:
+  - Sources/OmlxConnectorMCP/main.swift
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - README.md
+  - Sources/OmlxConnectorMCP/Identity.swift
+  - Tests/OmlxConnectorMCPTests/LoopbackGateTests.swift
+  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
   - CHANGELOG.md
   - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
-  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
-  - CLAUDE.md
   - mcpb/PRIVACY.md
-  - README.md
-  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - CLAUDE.md
 -->
 
 ---
@@ -202,7 +208,7 @@ code:
 ---
 ### Requirement: Messages do not contain the key
 
-No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it, or with control characters in it. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message SHALL show only the scheme, host and port of the configured address, and so no password in it.
+No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it, or with control characters in it. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message, and one that says that nothing was sent, SHALL show only the scheme, host and port of the configured address, and so no password in it.
 
 #### Scenario: oMLX repeats the key in an error
 
@@ -231,14 +237,33 @@ No error message of the server SHALL contain the key, also when the answer of oM
 
 - **GIVEN** the configured address `http://user:pass@127.0.0.1`, and a server there that answers with 401
 - **WHEN** the models are listed, with and without a key
-- **THEN** the error names `http://127.0.0.1` with the port, and does not contain `pass@`
+- **THEN** the error names `http://127.0.0.1` with the port, and does not contain `pass@`; the same holds for a host that is not this machine, with a key
+
+
+<!-- @trace
+source: idd-66-no-text-when-key-held-back
+updated: 2027-01-01
+code:
+  - Sources/OmlxConnectorMCP/main.swift
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - README.md
+  - Sources/OmlxConnectorMCP/Identity.swift
+  - Tests/OmlxConnectorMCPTests/LoopbackGateTests.swift
+  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
+  - CHANGELOG.md
+  - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
+  - mcpb/PRIVACY.md
+  - CLAUDE.md
+-->
 
 ---
 ### Requirement: Nothing is sent unencrypted in place of the key
 
-When there is a key, the configured address uses `http` and its host is not this machine, the server SHALL stop every call before it sends a request. The message SHALL say that nothing was sent and why, name `OMLX_TOKEN`, and name `https` and an SSH forward as the ways to go on. When there is no key, the server SHALL send the request as `OMLX_ALLOW_REMOTE=1` permits.
+When there is a key, the configured address uses `http` and its host is not this machine, the server SHALL stop every call before it sends a request. The message SHALL say that nothing was sent and why, name `OMLX_TOKEN`, say that the text would be unencrypted without the key as well, and name `https` and an SSH forward as the ways to go on. When there is no key, the server SHALL send the request as `OMLX_ALLOW_REMOTE=1` permits.
 
-When the configured address uses `https` and its host is not this machine, the server SHALL NOT follow a redirect to an address on another machine that does not use `https`.
+When the configured address uses `https` and its host is not this machine, the server SHALL NOT follow a redirect to an address that does not use `https`. When that is the same host, the message SHALL say that the redirect led from `https` to `http` and that `https` has to stay in `OMLX_BASE_URL`, also for a call with a file.
+
+When the configured address is on another machine, the server SHALL NOT follow a redirect to this machine: such an address in the answer means the other machine, and a proxy that is set in the system could carry the request elsewhere.
 
 #### Scenario: The key would travel unencrypted
 
@@ -266,7 +291,7 @@ When the configured address uses `https` and its host is not this machine, the s
 #### Scenario: An encrypted address redirects
 
 - **WHEN** the configured address uses `https` and the server there answers with a redirect
-- **THEN** the redirect is followed only where the text stays encrypted or on this machine
+- **THEN** the redirect is followed only on the same machine and with `https`
 
 ##### Example: where the redirect may lead
 
@@ -275,18 +300,38 @@ When the configured address uses `https` and its host is not this machine, the s
 | `https://gpu.lan` | `https://gpu.lan/v2/x` | yes |
 | `https://gpu.lan` | `https://gpu.lan:8443/x` | yes |
 | `https://gpu.lan` | `http://gpu.lan/x` | no |
-| `https://gpu.lan` | `http://127.0.0.1:8000/x` | yes |
+| `https://gpu.lan` | `http://127.0.0.1:8000/x` | no |
 | `http://gpu.lan` | `https://gpu.lan/x` | yes |
+
+##### Example: the message keeps https
+
+- **GIVEN** the configured address `https://user:pass@gpu.lan`, and a redirect to `http://gpu.lan:8000/SERVER-TEXT`
+- **WHEN** the redirect is refused
+- **THEN** the message contains `from https to http` and `Keep https in OMLX_BASE_URL`, and neither `pass@` nor `SERVER-TEXT`
+
+#### Scenario: Another machine redirects to this one
+
+- **WHEN** the configured address is on another machine, and the server there answers with a redirect to `127.0.0.1`
+- **THEN** the redirect is not followed
+
+##### Example: a server here receives nothing
+
+- **GIVEN** a server on a host that is not this machine that answers with a redirect to a second server on 127.0.0.1, and no key
+- **WHEN** a completion is requested
+- **THEN** the second server receives no request, and the error names its address
 
 <!-- @trace
 source: idd-66-no-text-when-key-held-back
 updated: 2027-01-01
 code:
+  - Sources/OmlxConnectorMCP/main.swift
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - README.md
+  - Sources/OmlxConnectorMCP/Identity.swift
+  - Tests/OmlxConnectorMCPTests/LoopbackGateTests.swift
+  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
   - CHANGELOG.md
   - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
-  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
-  - CLAUDE.md
   - mcpb/PRIVACY.md
-  - README.md
-  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - CLAUDE.md
 -->

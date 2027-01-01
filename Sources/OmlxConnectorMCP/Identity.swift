@@ -44,7 +44,8 @@ enum MCPIdentity {
                             stays on hardware you own.
           OMLX_TOKEN        API key of the oMLX server, if it requires one. Sent only to
                             the address in OMLX_BASE_URL, and to another machine only
-                            over https or through an SSH forward.
+                            over https or through an SSH forward. With a key and an
+                            http address on another machine, nothing is sent.
           OMLX_MODEL        Default model id. If unset, the server picks the first
                             model reported by /v1/models at call time.
           OMLX_TIMEOUT      Per-request timeout in seconds (default: \(Int(OmlxConfig.defaultTimeout))).

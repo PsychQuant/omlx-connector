@@ -163,9 +163,9 @@ final class AuthTokenRequestTests: XCTestCase {
     func testAPasswordInTheAddressIsNotShown() async throws {
         let server = try FakeHTTPServer { _ in Self.refusal }
         defer { server.stop() }
-        for key in [nil, Self.key] {
-            let message = await failure(client(for: server, key: key, host: "user:pass@127.0.0.1"))
-            XCTAssertTrue(message.contains("http://127.0.0.1:\(server.port) "), message)
+        for (key, host) in [(nil, "127.0.0.1"), (Self.key, "127.0.0.1"), (Self.key, "127.1")] {
+            let message = await failure(client(for: server, key: key, host: "user:pass@\(host)"))
+            XCTAssertTrue(message.contains("http://\(host):\(server.port)"), message)
             XCTAssertFalse(message.contains("pass@"), message)
         }
     }
@@ -273,6 +273,7 @@ final class AuthTokenRequestTests: XCTestCase {
             XCTAssertTrue(message.contains("Nothing was sent"), message)
             XCTAssertTrue(message.contains("OMLX_TOKEN") && message.contains("https"), message)
             XCTAssertTrue(message.contains("SSH forward"), message)
+            XCTAssertTrue(message.contains("Without the key, the text would still be unencrypted"), message)
             XCTAssertFalse(message.contains(Self.key), message)
         }
     }

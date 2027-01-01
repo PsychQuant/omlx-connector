@@ -17,8 +17,11 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   MCP server held the key back but still sent the text, unencrypted. Now it sends nothing and says
   why. This also stops a setup that worked until now: an oMLX there that does not check the key.
   Use `https`, or an SSH forward. (#66)
-- A redirect from `https` to `http` on another machine is no longer followed. It would send the
-  text again, unencrypted. (#66)
+- With an oMLX on another machine, a redirect is followed only to the same machine, and not from
+  `https` to `http`. Before, such a redirect could send the text again, unencrypted, and one to
+  `127.0.0.1` could go through a proxy to a third machine. (#66)
+- `OMLX_BASE_URL` has to start with `http://` or `https://`. Another beginning stops the server at
+  its start, with a message that says so. (#66)
 
 ## 0.4.0 (2027-01-01)
 

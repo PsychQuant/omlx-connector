@@ -49,8 +49,8 @@ final class RedirectPolicyTests: XCTestCase {
         let remoteBase = URL(string: "http://gpu.lan:8000")!
         XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://gpu.lan:8001/x")!, base: remoteBase))
         XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://GPU.LAN:8000/x")!, base: remoteBase))
-        // Back to this machine is always allowed: the text comes home.
-        XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://127.0.0.1:9000/x")!, base: remoteBase))
+        // `127.0.0.1` in the answer of another machine means that machine, not this one.
+        XCTAssertFalse(OmlxConfig.permitsRedirect(to: URL(string: "http://127.0.0.1:9000/x")!, base: remoteBase))
         XCTAssertFalse(OmlxConfig.permitsRedirect(to: URL(string: "http://other.lan:8000/x")!, base: remoteBase))
     }
 
@@ -61,7 +61,7 @@ final class RedirectPolicyTests: XCTestCase {
             ("https://gpu.lan", "https://gpu.lan:8443/x", true),
             ("https://gpu.lan", "http://gpu.lan/x", false),
             ("HTTPS://gpu.lan", "HTTP://GPU.LAN:8000/x", false),
-            ("https://gpu.lan", "http://127.0.0.1:8000/x", true),
+            ("https://gpu.lan", "http://127.0.0.1:8000/x", false),
             ("http://gpu.lan", "https://gpu.lan/x", true),
             ("https://127.0.0.1:8443", "http://127.0.0.1:8000/x", true),
         ]
@@ -70,6 +70,26 @@ final class RedirectPolicyTests: XCTestCase {
                 OmlxConfig.permitsRedirect(to: URL(string: row.target)!, base: URL(string: row.base)!),
                 row.followed, "\(row.base) -> \(row.target)")
         }
+    }
+
+    // spectra-scenario: server-credential / An encrypted address redirects / the message keeps https
+    func testARedirectThatGivesUpEncryptionSaysSo() {
+        let base = URL(string: "https://user:pass@gpu.lan")!
+        func refusal(_ target: String) -> Error {
+            OmlxConfig.redirectRefusal(to: URL(string: target), base: base, hiding: nil)
+        }
+        let downgrade = refusal("http://gpu.lan:8000/SERVER-TEXT")
+        // Also as a call with a file reports it, which hides what comes from the server.
+        for message in [describeForDisplay(downgrade), describeForDisplay(withoutServerText(downgrade))] {
+            XCTAssertTrue(message.contains("from https to http"), message)
+            XCTAssertTrue(message.contains("Keep https in OMLX_BASE_URL"), message)
+            XCTAssertTrue(message.contains("https://gpu.lan "), message)
+            XCTAssertFalse(message.contains("pass@") || message.contains("8000"), message)
+            XCTAssertFalse(message.contains("SERVER-TEXT"), message)
+        }
+        let elsewhere = describeForDisplay(refusal("http://other.lan/x"))
+        XCTAssertTrue(elsewhere.contains("http://other.lan"), elsewhere)
+        XCTAssertTrue(elsewhere.contains("only to the machine in OMLX_BASE_URL"), elsewhere)
     }
 }
 
@@ -202,6 +222,25 @@ final class RedirectEndToEndTests: XCTestCase {
             XCTAssertTrue(location.contains("0.0.0.0:\(third.port)"), location)
         }
         XCTAssertTrue(third.received.isEmpty, "the third host must receive nothing")
+    }
+
+    // spectra-scenario: server-credential / Another machine redirects to this one / a server here receives nothing
+    func testARedirectFromAnotherMachineDoesNotLeadHere() async throws {
+        let here = try FakeHTTPServer { _ in .init(status: 200, body: Self.okBody()) }
+        defer { here.stop() }
+        let other = try FakeHTTPServer { _ in
+            .init(
+                status: 307, body: "",
+                headers: ["Location": "http://127.0.0.1:\(here.port)/v1/chat/completions"])
+        }
+        defer { other.stop() }
+        do {
+            _ = try await complete(client(for: other, host: "127.1"))
+            XCTFail("a redirect from another machine to this one must not succeed")
+        } catch OmlxError.redirectRefused(let location) {
+            XCTAssertTrue(location.contains("127.0.0.1:\(here.port)"), location)
+        }
+        XCTAssertTrue(here.received.isEmpty, "\(here.received.map(\.method))")
     }
 
     func testOnlyARefusedRedirectIsReportedAsOne() async throws {

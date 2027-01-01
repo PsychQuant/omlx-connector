@@ -195,7 +195,7 @@ other Mac**. `OMLX_ALLOW_REMOTE=1` is the other way, and requires a deliberate a
 sends to an address on the network, and that section says what it costs.
 
 For the MCP server the setting covers only the host you name in `OMLX_BASE_URL`: a redirect from
-that host is followed to the same host or back to this machine, and refused to any other host. For
+that host is followed only to the same host, and not from `https` to `http`. For
 `omlx-claude` it covers whichever host that command finds: `--host`, `OMLX_URL`, `OMLX_HOST`, or
 the one in the oMLX settings. Look at those before you set it.
 
@@ -397,7 +397,7 @@ If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
 | Variable | Default | Meaning |
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
-| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
+| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any other host is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |

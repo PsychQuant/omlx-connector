@@ -4,11 +4,11 @@ With a key, and an `http` address on another machine, the MCP server holds the k
 
 ## Root Cause
 
-The check of the address decides only about the header, and the check of a redirect compares only the host.
+The check of the address decides only about the header. The check of a redirect compares only the host, and lets every redirect to this machine pass.
 
 ## Proposed Solution
 
-Stop the call before the request when the key may not be sent. Do not follow a redirect from `https` to `http` on another machine.
+Stop the call before the request when the key may not be sent. From another machine, follow a redirect only to the same machine, and not from `https` to `http`.
 
 ## Non-Goals
 
@@ -24,6 +24,6 @@ Stop the call before the request when the key may not be sent. Do not follow a r
 
 - Affected specs: server-credential
 - Affected code:
-  - Modified: Sources/OmlxConnectorMCP/OmlxClient.swift, Tests/OmlxConnectorMCPTests/AuthTokenTests.swift, Tests/OmlxConnectorMCPTests/RedirectGateTests.swift, README.md, CLAUDE.md, CHANGELOG.md, mcpb/PRIVACY.md
+  - Modified: Sources/OmlxConnectorMCP/OmlxClient.swift, Sources/OmlxConnectorMCP/Identity.swift, Sources/OmlxConnectorMCP/main.swift, Tests/OmlxConnectorMCPTests/AuthTokenTests.swift, Tests/OmlxConnectorMCPTests/RedirectGateTests.swift, README.md, CLAUDE.md, CHANGELOG.md, mcpb/PRIVACY.md
   - New: none
   - Removed: none
