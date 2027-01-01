@@ -267,7 +267,7 @@ final class OmlxConnectorServer {
                             "description": .string("Language to translate into, e.g. '繁體中文' or 'English'.")
                         ]),
                         "model": .object([
-                            "type": .string("string"),
+                            "type": .array([.string("string"), .string("null")]),
                             "description": .string(
                                 "Override the model id. A general model, not one for OCR or speech.")
                         ])

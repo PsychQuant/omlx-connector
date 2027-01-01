@@ -15,8 +15,8 @@ To keep a text from the cloud model, do not paste it. Name a file: the tools acc
 writes the result to the new file, and answers with the two paths, the size of the input,
 the model, the time, whether the result was cut off, the name of the task, and for
 `local_classify` whether the answer was one of the categories (not which). `local_translate`
-works by file only. It also gives the numbers of pages and parts, names the pages that failed,
-were cut off or have numbers to check, and adds a fixed note on what to do with the file. The
+works by file only. It also gives the numbers of pages and parts, names the pages or parts that
+failed, were cut off or have numbers to check, and adds a fixed note on what to do with the file. The
 reply and the error messages hold nothing of the text. An agent can still learn a little from
 the lists of `local_translate`, because it chooses the language. This protects the text as long
 as nothing else shows the two files to the cloud model.

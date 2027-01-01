@@ -365,10 +365,11 @@ looking can still learn a little from the lists, because it chooses `language`: 
 word when you approve the call. The page asks browsers not to translate it, because Chrome would
 send the text to Google.
 
-After the first page it sends up to four at a time and allows each 10 minutes, or
-`OMLX_TIMEOUT` if that is longer. A page of more than 2,500 characters is sent in parts. The file is written at the end: when the call is cancelled, there is none. One call
-takes at most 2,000 parts of up to 2,500 characters. Set `OMLX_MODEL`, or name a model:
-without either, the first loaded model is used, and that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
+A page of more than 2,500 characters is sent in parts. After the first part that is translated,
+it sends up to four parts at a time, and allows each 10 minutes, or `OMLX_TIMEOUT` if that is
+longer. The file is written at the end: when the call is cancelled, there is none. One call
+takes at most 2,000 parts. Set `OMLX_MODEL`, or name a model: without either, the first loaded
+model is used, and that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
 
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
 test for deciding *when* work belongs on a local model rather than leaving it to

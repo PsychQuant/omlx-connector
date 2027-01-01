@@ -146,6 +146,7 @@ enum Translation {
                     running += 1
                     group.addTask {
                         do {
+                            try Task.checkCancellation()
                             let result = try await request(
                                 parts[index], language: language, model: used, client: client)
                             return (index, outcome(of: result, for: parts[index]), true)
@@ -244,7 +245,10 @@ enum Translation {
     /// Digits with points and commas between them, and a sign: `0.05`, `1,234`, `.05`, `-0.45`.
     private static func numbers(in text: String) -> [Number] {
         // Chinese and Japanese texts can have the wide digits １２.
-        let characters = text.map { ("０"..."９").contains($0) ? Character("\($0.wholeNumberValue!)") : $0 }
+        let characters = Array(
+            String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
+                (0xFF10...0xFF19).contains(scalar.value) ? Unicode.Scalar(UInt8(scalar.value - 0xFF10 + 0x30)) : scalar
+            })))
         var found: [Number] = []
         var index = 0
         while index < characters.count {

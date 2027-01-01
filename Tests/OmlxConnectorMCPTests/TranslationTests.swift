@@ -457,7 +457,8 @@ final class TranslationTests: XCTestCase {
             ("為-3 與 -3", "-3", ["-3"]),
             ("95% CI [-0.45, 0.12] (-0.3)", "95% CI [0.45, 0.12] (0.3)", ["-0.45", "-0.3"]),
             ("ＣＯＶＩＤ-19, số-5, （2019）-7", "19, 5, 2019, 7", []),
-            ("［2019］-7 〈2019〉-7", "2019 to 7, 2019 to 7", []), ("N = １２", "N = 12", []), ("N = １２", "N = 13", ["12"]),
+            ("［2019］-7 〈2019〉-7", "2019 to 7, 2019 to 7", []), ("N = １２", "N = 12", []), ("１\u{20DD} １\u{FE0F}", "1\u{20DD} 1\u{FE0F}", []),
+            ("N = １２", "N = 13", ["12"]),
             ("為−0.45", "0.45", ["-0.45"]), ("-0.45", "為−0.45", []),
             ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]
@@ -466,8 +467,10 @@ final class TranslationTests: XCTestCase {
         }
         let result = try await translate("N = 12\u{0C}N = 34", with: FakeModel { $0.contains("34") ? .answers("N = 43") : .normal })
         XCTAssertEqual(try fields(result.reply)["check_numbers"] as? [String], ["2"])
-        XCTAssertTrue(result.html?.contains("they are not in the translation: 34<") ?? false)
-        XCTAssertFalse(result.reply.contains("34"), result.reply)
+        // By field: the path of the test folder is random and can have a 34 in it.
+        XCTAssertEqual(try fields(result.reply)["input_characters"] as? Int, 13)
+        let sections = try XCTUnwrap(result.html).components(separatedBy: "<h2>").dropFirst()
+        XCTAssertEqual(sections.map { $0.contains("they are not in the translation: 34<") }, [false, true])
     }
 
     // spectra-scenario: file-translation / The document contains HTML / markup in names and errors
