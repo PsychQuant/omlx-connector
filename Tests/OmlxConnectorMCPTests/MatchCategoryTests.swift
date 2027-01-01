@@ -38,7 +38,8 @@ final class MatchCategoryTests: XCTestCase {
         XCTAssertNil(match("Category: feature requests.", ["feature", "feature request"]))
         XCTAssertNil(match("Not a bug. These are feature requests.", ["bug", "feature", "feature request"]),
                      "the rejected label must not win because the other two are unclear")
-        XCTAssertEqual(match("It is invalid.", ["valid", "invalid"]), "invalid")
+        XCTAssertEqual(match("This is an invalid request.", ["request", "valid request", "invalid request"]),
+                       "invalid request")
         XCTAssertEqual(match("I cannot say yes", ["no", "yes"]), "yes")
     }
 

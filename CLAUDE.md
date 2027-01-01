@@ -86,8 +86,9 @@ Claude Code takes from its other settings. Two rounds of review each found a pla
 launcher did not read (the project's files, then `CLAUDE_CONFIG_DIR` and the root of the
 repository), so it stopped looking: `forwardedSettingsVerdict` refuses settings that do not set
 the address, the provider switches and the proxy exemption. Do not go back to reading more files.
-It also refuses anything next to `env` but `$schema` and what this launch writes itself: Claude Code 2.1.358 skips the whole file for one value of
-the wrong type there, and then the session goes where the user's settings say (measured).
+It also refuses anything next to `env` but a `$schema` that is text and what this launch writes
+itself: Claude Code 2.1.358 skips the whole file for one value of the wrong type there, and then
+the session goes where the user's settings say (measured).
 
 There is now a third category, added by #11: keys we set **on the operator's behalf** —
 defaults that are right because a local model is driving, which the operator can take back

@@ -75,7 +75,8 @@ extension LaunchSettings {
         if !bypassCovers(inForce, host: host) { return .failure(.managedProxyRefused(host: host)) }
 
         let conflicts = managedConflicts(
-            managedSettings: settings, autoModeOptIn: autoModeOptIn, crossSession: crossSession)
+            managedSettings: settings, autoModeOptIn: autoModeOptIn, crossSession: crossSession,
+            baseURL: baseURL, inherited: inherited)
         return .success(conflicts.isEmpty ? nil : managedConflictNotice(keys: conflicts))
     }
 

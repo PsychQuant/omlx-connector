@@ -776,14 +776,19 @@ enum LaunchSettings {
     /// verifies an address the session does not use. The gate says 127.0.0.1, the session
     /// leaves for the policy endpoint, and the bearer token goes with it.
     static func managedConflicts(
-        managedSettings: [String: Any], autoModeOptIn: Bool = false, crossSession: Bool = false
+        managedSettings: [String: Any], autoModeOptIn: Bool = false, crossSession: Bool = false,
+        baseURL: String = "", inherited: [String: Any] = [:]
     ) -> [String] {
         let env = managedSettings["env"] as? [String: Any] ?? [:]
         // From the payload, so that a key added there cannot go unnamed here. One that agrees
-        // with us is no conflict. The provider switches are judged by themselves.
-        let ours = overrides(baseURL: "", authToken: .unknown, crossSession: crossSession)
-        let fromEnv = Set(Array(ours.keys) + reportableKeys(authToken: .unknown)).subtracting(providerSwitches)
-            .filter { env[$0] != nil && env[$0] as? String != ours[$0] }
+        // with us is no conflict. The provider switches are judged by themselves. What
+        // --cross-session leaves out counts too: a policy that sets it undoes the flag.
+        let ours = overrides(
+            baseURL: baseURL, authToken: .unknown, crossSession: crossSession, inheritedEnv: inherited)
+        let withoutTheFlag = overrides(baseURL: baseURL, authToken: .unknown)
+        let fromEnv = Set(Array(ours.keys) + Array(withoutTheFlag.keys) + reportableKeys(authToken: .unknown))
+            .subtracting(providerSwitches)
+            .filter { env[$0] != nil && (ours[$0] == nil || env[$0] as? String != ours[$0]) }
 
         // `disableAutoMode` is **not** an environment variable, so scanning `env` for it
         // would be a check that can never fire — the inert-mechanism shape this repo already

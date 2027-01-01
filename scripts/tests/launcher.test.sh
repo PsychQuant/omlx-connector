@@ -158,6 +158,9 @@ managed '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.2:'"$PORT"'"}}'
 check "a managed address that nothing exempts is refused" refused 127.0.0.2
 run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" NO_PROXY=127.0.0.2 -- --model m
 check "the user's own exemption is enough" launched
+echo '{"env":{"no_proxy":"127.0.0.2"}}' > "$WORK/settings.json"
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" CLAUDE_CONFIG_DIR="$WORK" -- --model m
+check "also when it is in the user's settings" launched
 managed '{"env":{"ANTHROPIC_BASE_URL":"http://localhost:'"$PORT"'"}}'
 check "a managed address on this machine is accepted" launched
 run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m \

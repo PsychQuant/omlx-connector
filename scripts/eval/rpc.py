@@ -169,7 +169,7 @@ def checkable_text(payload):
 # oMLX does not report the quantization of a model, so it is read from the name of the model
 # that answered. None means that the name does not say, not that the model is unquantized.
 _QUANTIZATION = re.compile(
-    r"(?<![A-Za-z0-9])(?:(?:(?<!\d\.)|(?<=\d\.\d\.))\d{1,2}(?:\.\d)?bit|oQ\d(?:\.\d)?[A-Za-z0-9+]*|MXFP\d|Q\d(?:_[A-Z0-9]+)*|bf16|fp16|fp8)(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])(?:(?<!\d\.)\d{1,2}(?:\.\d)?bit|(?<=[^\d.]\d\.\d\.)\d{1,2}bit|oQ\d(?:\.\d)?[A-Za-z0-9+]*|MXFP\d|Q\d(?:_[A-Z0-9]+)*|bf16|fp16|fp8)(?![A-Za-z0-9])",
     re.IGNORECASE)
 
 

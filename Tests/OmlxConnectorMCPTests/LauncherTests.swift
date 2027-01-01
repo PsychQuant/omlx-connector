@@ -485,6 +485,19 @@ final class ManagedAutoModeTests: XCTestCase {
         XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: ["useAutoModeDuringPlan": false]), [])
         XCTAssertEqual(LaunchSettings.managedConflicts(
             managedSettings: ["env": ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]]), [], "it agrees with us")
+        XCTAssertEqual(LaunchSettings.managedConflicts(
+            managedSettings: ["env": ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]], crossSession: true),
+            ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "it undoes the flag")
+        XCTAssertEqual(LaunchSettings.managedConflicts(
+            managedSettings: ["env": ["CLAUDE_CODE_MAX_CONTEXT_TOKENS": 200_000]]),
+            ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "a number too")
+        XCTAssertEqual(LaunchSettings.managedConflicts(
+            managedSettings: ["env": ["CLAUDE_CODE_USE_BEDROCK": "false"]]), [], "it is off, as in this launch")
+        let here = "http://127.0.0.1:8000"
+        let same: [String: Any] = ["env": ["ANTHROPIC_BASE_URL": here, "no_proxy": "127.0.0.1,localhost,::1"]]
+        XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: same, baseURL: here), [])
+        XCTAssertEqual(LaunchSettings.managedConflicts(
+            managedSettings: same, baseURL: here, inherited: ["no_proxy": ".corp"]), ["no_proxy"], "it drops .corp")
         let updater: [String: Any] = ["env": ["DISABLE_AUTOUPDATER": "0"]]
         XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: updater), [], "only --cross-session sets it")
         XCTAssertEqual(LaunchSettings.managedConflicts(managedSettings: updater, crossSession: true), ["DISABLE_AUTOUPDATER"])

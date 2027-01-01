@@ -467,9 +467,8 @@ final class OmlxConnectorServer {
         let wholeWords = found.flatMap(\.places).filter(\.isWholeWord).map(\.range)
         let named = found.filter { candidate in
             candidate.places.contains { place in
-                place.isWholeWord
-                    ? !wholeWords.contains { isInside(place.range, $0) }
-                    : wholeWords.contains { isInside($0, place.range) }
+                !wholeWords.contains { isInside(place.range, $0) }
+                    && (place.isWholeWord || wholeWords.contains { isInside($0, place.range) })
             }
         }.map(\.label)
         if Set(named.map { $0.lowercased() }).count == 1 {
