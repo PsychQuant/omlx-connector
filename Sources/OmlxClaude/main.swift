@@ -18,6 +18,9 @@ import OmlxConnectorCore
 
 let forwarded = Array(CommandLine.arguments.dropFirst())
 
+// Before anything reads the environment; see LaunchSettings.environmentKeysToRemove.
+for key in LaunchSettings.environmentKeysToRemove { unsetenv(key) }
+
 if forwarded.contains("--version") || forwarded.contains("-v") {
     print(LauncherIdentity.versionString)
     exit(0)
@@ -121,7 +124,7 @@ if case .known(let token) = authToken {
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 }
 do {
-    let (_, response) = try await URLSession.shared.data(for: request)
+    let (_, response) = try await NoRedirects.session(for: baseURL).data(for: request)
     guard let http = response as? HTTPURLResponse else {
         fail(LaunchError.serverUnreachable(url: probeURL))
     }

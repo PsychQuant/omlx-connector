@@ -16,7 +16,9 @@ extension ProbeTarget {
         /// No file, or one neither parser gets anything from: oMLX uses its defaults.
         case absent
         /// What the file sets; nil where it sets nothing.
-        case values(host: String?, port: Int?)
+        /// `tls` is whether oMLX's HTTPS listener is on, which decides the address too: see
+        /// `resolveChecked`.
+        case values(host: String?, port: Int?, tls: Bool = false)
         case uncheckable(path: String, reason: String)
     }
 
@@ -67,7 +69,7 @@ extension ProbeTarget {
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
             return uncheckable("it could not be parsed here, though Python's json may accept it")
         }
-        let addressKeys: Set<String> = ["server", "host", "bind_address", "port"]
+        let addressKeys: Set<String> = ["server", "host", "bind_address", "port", "tls", "enabled"]
         let repeated = LaunchSettings.duplicateKeys(inJSON: text).filter(addressKeys.contains)
         if !repeated.isEmpty {
             return uncheckable("""
@@ -76,7 +78,14 @@ extension ProbeTarget {
                 """)
         }
         guard let root = object as? [String: Any] else { return uncheckable("its top level is not an object") }
-        guard let rawServer = root["server"] else { return .values(host: nil, port: nil) }
+
+        // `data.get("enabled", False)`, then `if tls_enabled`: any value Python calls true.
+        var tls = false
+        if let rawTLS = root["tls"] {
+            guard let settings = rawTLS as? [String: Any] else { return uncheckable("its tls entry is not an object") }
+            tls = settings["enabled"].map(isTrueInPython) ?? false
+        }
+        guard let rawServer = root["server"] else { return .values(host: nil, port: nil, tls: tls) }
         guard let server = rawServer as? [String: Any] else { return uncheckable("its server entry is not an object") }
 
         // `data.get("host", data.get("bind_address", ...))`: a present host wins even when null.
@@ -107,6 +116,16 @@ extension ProbeTarget {
                 return uncheckable("its server port is not a whole number")
             }
         }
-        return .values(host: host, port: port)
+        return .values(host: host, port: port, tls: tls)
+    }
+
+    private static func isTrueInPython(_ value: Any) -> Bool {
+        switch value {
+        case let text as String: return !text.isEmpty
+        case let number as NSNumber: return number.doubleValue != 0
+        case let list as [Any]: return !list.isEmpty
+        case let object as [String: Any]: return !object.isEmpty
+        default: return false  // null
+        }
     }
 }

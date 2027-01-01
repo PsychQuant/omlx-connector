@@ -85,7 +85,22 @@ final class PayloadParityTests: XCTestCase {
     }
 
     func testBaselineIsTheVersionReadHere() {
-        XCTAssertEqual(UpstreamWorkaround.lastVerifiedOmlxVersion, "0.7.0")
+        XCTAssertEqual(UpstreamWorkaround.lastVerifiedOmlxVersion, "0.8.10.dev2")
+    }
+
+    func testAutoModeServerIsOffAsInOmlx() {
+        // Added in oMLX after 0.7.0: an auto-mode session would otherwise ask the server, here
+        // the local one, to review actions, which it cannot do.
+        XCTAssertEqual(env()["CLAUDE_CODE_AUTO_MODE_SERVER"], "0")
+    }
+
+    func testNothingInheritedCanPutTheProviderChoiceBack() {
+        // With CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST set, Claude Code ignores the provider
+        // switches and the base URL in settings, so the "0"s in --settings would do nothing and
+        // a switch in the inherited environment would win. Both are removed before the exec.
+        let removed = LaunchSettings.environmentKeysToRemove
+        XCTAssertTrue(removed.contains("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"))
+        for key in LaunchSettings.providerSwitches { XCTAssertTrue(removed.contains(key), key) }
     }
 
     func testDisplacementNoticeNamesEveryPayloadKey() {

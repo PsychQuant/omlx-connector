@@ -56,6 +56,7 @@ enum LauncherIdentity {
         OMLX_URL, then OMLX_HOST / OMLX_PORT, then server.host / server.port in oMLX's
         settings.json, then \(ProbeTarget.defaultHost):\(ProbeTarget.defaultPort). A comma list
         connects to its first entry, and a wildcard bind (0.0.0.0, ::) to \(ProbeTarget.defaultHost).
+        When oMLX also serves HTTPS, it is always \(ProbeTarget.defaultHost), as in oMLX itself.
 
           OMLX_URL     http://host:port. oMLX does not read this variable, so it is
                        handed to `omlx launch` as --host / --port; flags you pass

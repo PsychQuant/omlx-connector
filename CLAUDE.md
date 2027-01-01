@@ -140,6 +140,10 @@ launch; this one produces no error and no warning at all, which is exactly why i
 the docs rather than in someone's memory. Tracked in issue #3; the avoidance is to not name a
 local model `claude-…`.
 
+**Closed is not fixed.** Both issues were closed on 2026-11-02 by a bot for having no
+activity, as "not planned". `integrations/claude.py` at 0.8.10.dev2 still sets environment
+variables only. Read the source before concluding anything from the state of the issues.
+
 ### It keeps existing after upstream is fixed, and says so itself
 
 Either issue being fixed does not retire this command — it also carries distribution,
@@ -155,18 +159,20 @@ remembering this mechanism exists to remove.
 **Bump it only after re-reading `integrations/claude.py` and `cli.py` in the
 installed oMLX**, not merely after confirming a launch still works.
 
-### What the environment does across the exec, read at 0.7.0
+### What the environment does across the exec, read at 0.8.10.dev2
 
 Two facts about `omlx launch claude` that the re-read establishes, both load-bearing and
 neither obvious from this side of the exec. They belong here rather than in a commit
 message because designs keep being proposed that depend on one or the other.
 
 **The inherited environment survives.** `Integration._scrubbed_env` in
-`integrations/base.py` is `os.environ.copy()` with exactly three keys removed —
-`PYTHONHOME`, `PYTHONPATH`, `PYTHONDONTWRITEBYTECODE` — because oMLX.app ships its own
+`integrations/base.py` is `os.environ.copy()` with exactly four keys removed —
+`PYTHONHOME`, `PYTHONPATH`, `PYTHONDONTWRITEBYTECODE`, `PYTHONNOUSERSITE` — because oMLX.app ships its own
 cpython and launched tools would otherwise inherit it and crash. It is not a general
 filter. Anything this command exports before `execvp` reaches Claude Code intact, which
-is what makes an environment-based mechanism viable at all through the chain.
+is what makes an environment-based mechanism viable at all through the chain. It is also why
+`LaunchSettings.environmentKeysToRemove` exists: what must not reach Claude Code has to be
+taken out here.
 
 **Except the credential, which oMLX reassigns unconditionally.**
 `integrations/claude.py` sets `env["ANTHROPIC_AUTH_TOKEN"] = ctx.auth_token` every
@@ -176,8 +182,8 @@ usable channel in general and a dead one for this key specifically. It is also t
 the credential currently travels in the `--settings` payload, which is a command-line
 argument — see issue #8.
 
-Both were read against 0.6.4 and re-read against 0.7.0 on 2026-10-15 (PR #7 round 8);
-both held. They are the kind of thing a bump is supposed to re-check, so re-read them
+Both were read against 0.6.4, 0.7.0 (2026-10-15) and 0.8.10.dev2 (2027-01-01), and held each
+time except for the fourth key. They are the kind of thing a bump is supposed to re-check, so re-read them
 when moving the baseline rather than assuming they held.
 
 ## Finding the commits for an issue needs a boundary, not `#N`
@@ -577,12 +583,11 @@ the pre-release checklist above, deliberately — a person following it, not aut
 settled that: the alternative was wiring it into `make release-signed`, which would make signing
 fail whenever no oMLX server happened to be up.
 
-**Nor the wiring in `main.swift`**, which execs and so has no unit test. This is worth
-stating rather than leaving implicit, because a mutation exposed it: deleting the two lines
-that act on `LaunchSettings.managedBaseURLVerdict` — the ones that decline to launch into a
-managed remote endpoint — leaves the whole suite green. The decision function is tested and
-mutation-proven; its call site is not. That is the round-6 finding shape one level down, and
-every guard added to `main.swift` inherits it. Check those by hand.
+**The wiring in `main.swift` is tested only from outside.** It execs, so it has no unit test, and
+for a long time deleting a call there left the whole suite green. `scripts/tests/launcher.test.sh`
+now runs the real binary with a stand-in for `omlx`; add a case there with every call you add, and
+take the call out once to see the case fail. **The managed-policy guards are the exception**: their
+paths belong to root, so no test reaches those calls. Check them by hand.
 
 **Shrink what has to be checked by hand rather than only warning about it.** When the whole
 product of a path through `main.swift` is *text* — a notice, a refusal, an explanation — the
@@ -599,7 +604,7 @@ harmless, the claim the defect — and they are exactly what a string-returning 
 made to fail on.
 
 What is left in `main.swift` afterwards is a condition and a call, which is the smallest
-thing a hand-check has to cover. The hand-check is still owed; it is just cheaper.
+thing a hand-check has to cover. For the managed guards the hand-check is still owed; it is just cheaper.
 
 ### Write the test so it can fail
 

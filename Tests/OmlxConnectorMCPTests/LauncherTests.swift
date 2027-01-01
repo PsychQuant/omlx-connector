@@ -889,7 +889,8 @@ final class DisplacedFallbackTests: XCTestCase {
 /// a session that has one on. oMLX does not scrub them from the environment it passes on.
 final class ProviderSwitchTests: XCTestCase {
 
-    private let switches = ["CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_BEDROCK",
+    private let switches = ["CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+                            "CLAUDE_CODE_USE_BEDROCK",
                             "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
                             "CLAUDE_CODE_USE_VERTEX"]
 
@@ -903,7 +904,7 @@ final class ProviderSwitchTests: XCTestCase {
         ) { _ in nil }
     }
 
-    func testTheListIsTheDocumentedFive() {
+    func testTheListIsTheDocumentedOne() {
         XCTAssertEqual(LaunchSettings.providerSwitches, switches)
     }
 

@@ -9,10 +9,17 @@ public struct OmlxVersion: Sendable, Equatable {
     /// so `0.6` and `0.6.0` are the same version.
     let components: [Int]
 
-    /// Pre-release ordinal, if the string carried one (`rc1` -> 1). A version with
+    /// Pre-release tag, if the string carried one (`rc1`, `dev2`). A version with
     /// a pre-release sorts *before* the same version without one: `0.6.0rc1` is
     /// what led up to `0.6.0`.
-    let preRelease: Int?
+    let preRelease: PreRelease?
+
+    /// oMLX numbers its releases by PEP 440, where `0.8.5.dev1` comes before `0.8.5rc1`.
+    struct PreRelease: Sendable, Equatable {
+        static let stages = ["dev", "a", "b", "rc"]
+        let stage: Int
+        let number: Int
+    }
 
     /// Parses a version string, returning nil for anything unrecognizable.
     ///
@@ -26,13 +33,17 @@ public struct OmlxVersion: Sendable, Equatable {
         // Split off a trailing alphabetic pre-release tag and its number, e.g. the
         // "rc1" of "0.6.0rc1". Anything before it must be dotted digits.
         var numericPart = text
-        var preRelease: Int?
+        var preRelease: PreRelease?
         if let tagStart = text.firstIndex(where: { $0.isLetter }) {
             numericPart = String(text[text.startIndex..<tagStart])
+            // `0.8.10.dev2` has a dot before its tag, `0.8.6rc1` has none.
+            if numericPart.hasSuffix(".") { numericPart.removeLast() }
             let tag = text[tagStart...]
             let digits = tag.drop { $0.isLetter }
-            guard !digits.isEmpty, let ordinal = Int(digits) else { return nil }
-            preRelease = ordinal
+            guard let number = Int(digits),
+                let stage = PreRelease.stages.firstIndex(of: String(tag.prefix { $0.isLetter }))
+            else { return nil }
+            preRelease = PreRelease(stage: stage, number: number)
         }
 
         let fields = numericPart.split(separator: ".", omittingEmptySubsequences: false)
@@ -68,7 +79,8 @@ public struct OmlxVersion: Sendable, Equatable {
         case (_, nil): return .orderedAscending
         case let (mine?, theirs?):
             if mine == theirs { return .orderedSame }
-            return mine < theirs ? .orderedAscending : .orderedDescending
+            return (mine.stage, mine.number) < (theirs.stage, theirs.number)
+                ? .orderedAscending : .orderedDescending
         }
     }
 }
@@ -134,7 +146,16 @@ public enum UpstreamWorkaround {
     /// connects to comes from OMLX_HOST / OMLX_PORT and settings.json as well as the flags.
     /// Unchanged: `_scrubbed_env` still removes only the three Python keys, the credential is
     /// still reassigned every launch, and #2715 / #2716 are still open.
-    public static let lastVerifiedOmlxVersion = "0.7.0"
+    ///
+    /// 0.7.0 -> 0.8.10.dev2, read 2027-01-01 in the source at v0.8.10.dev2 (same files). The
+    /// integration still passes its configuration as environment variables, so the override is
+    /// still needed: **#2715 and #2716 were closed on 2026-11-02 by a bot, for having no
+    /// activity, and nothing was fixed.** Three things moved, each now mirrored:
+    /// `CLAUDE_CODE_AUTO_MODE_SERVER=0` is set; with `tls.enabled` in settings.json `launch`
+    /// connects to 127.0.0.1 and ignores the host; and an IPv6 host is bracketed in the URL, so
+    /// `--host ::1` now works there too. Not our concern: CLAUDE_CODE_AUTO_COMPACT_WINDOW is
+    /// set only between 100k and 1M, and `_scrubbed_env` also removes PYTHONNOUSERSITE.
+    public static let lastVerifiedOmlxVersion = "0.8.10.dev2"
 
     /// What the launcher should say about the installed oMLX, if anything.
     public enum Staleness: Equatable {
@@ -190,9 +211,9 @@ public enum UpstreamWorkaround {
         """
             note: oMLX \(installedOmlxVersion) is newer than \
             \(lastVerifiedOmlxVersion), which is what this launcher's settings \
-            override was last checked against. If jundot/omlx#2715 and #2716 are \
-            fixed in your version, the override is redundant — `omlx launch claude` \
-            may now be enough on its own.
+            override was last checked against. The launch goes on. If something looks \
+            wrong, look for a newer version of this command. What it works around is \
+            jundot/omlx#2715 and #2716, which were closed there without a fix.
             """
     }
 }

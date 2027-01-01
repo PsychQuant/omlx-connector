@@ -44,7 +44,7 @@ enum LaunchSettings {
     /// Keys we re-assert, with values we can compute without knowing which model oMLX
     /// will end up serving.
     ///
-    /// Mirrors `integrations/claude.py` as of oMLX 0.7.0 — see
+    /// Mirrors `integrations/claude.py` as of oMLX 0.8.10.dev2 — see
     /// `UpstreamWorkaround.lastVerifiedOmlxVersion`, which is what tells you when this
     /// list is worth re-reading.
     ///
@@ -65,6 +65,10 @@ enum LaunchSettings {
             // inference mid-generation, since a cold model load alone can outlast it.
             "API_TIMEOUT_MS": "3000000",
             "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+            // oMLX 0.8: in auto mode Claude Code can ask the server to review actions, and a
+            // local server cannot. Claude Code 2.1.345 and later ignore the "0" from
+            // 2027-02-16 on.
+            "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
 
             // Ours, not the launcher's. Correct for model IDs Claude Code recognizes;
             // inert for the ones oMLX serves, which are never recognized — so it does
@@ -127,15 +131,23 @@ enum LaunchSettings {
         return missing.isEmpty ? existing : existing + "," + missing.joined(separator: ",")
     }
 
-    /// Claude Code's provider switches, from its env-var documentation (checked 2026-10-15).
+    /// Claude Code's provider switches, from its env-var documentation (checked 2027-01-01).
     /// Each is an ordinary on/off variable: `0` turns it off.
     static let providerSwitches = [
         "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_FOUNDRY",
         "CLAUDE_CODE_USE_MANTLE",
         "CLAUDE_CODE_USE_VERTEX",
     ]
+
+    /// Variables taken out of the environment before the exec, since oMLX passes on what it
+    /// finds. With `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` set, which a host such as Claude
+    /// Desktop does for the sessions it starts, Claude Code ignores the base URL and the
+    /// provider switches in settings. The `"0"`s in our `--settings` would then do nothing and
+    /// an inherited switch would take the session to a cloud provider.
+    static let environmentKeysToRemove = ["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] + providerSwitches
 
     /// Whether a provider switch's value turns it on — anything not recognisably off.
     ///

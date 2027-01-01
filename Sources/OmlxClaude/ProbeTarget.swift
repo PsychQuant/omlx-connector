@@ -67,12 +67,13 @@ enum ProbeTarget {
     /// The address `omlx launch` will connect to, refusing a non-loopback one unless the
     /// operator opted in.
     ///
-    /// Resolved the way oMLX 0.7.0 resolves it (`cli.py` launch_command), strongest first:
+    /// Resolved the way oMLX 0.8 resolves it (`cli.py` launch_command), strongest first:
     /// `--host` / `--port`; then `OMLX_URL`, which oMLX never reads and which
     /// `omlxLaunchArguments` therefore hands it as flags; then `OMLX_HOST` / `OMLX_PORT`; then
     /// `server.host` / `server.port` in oMLX's settings.json; then 127.0.0.1:8000. An empty
     /// value at any step is no value, as Python's `or` makes it. oMLX connects to the first
-    /// entry of a comma list, and to 127.0.0.1 for a wildcard bind.
+    /// entry of a comma list, and to 127.0.0.1 for a wildcard bind. With `tls.enabled` in
+    /// settings.json it connects to 127.0.0.1 whatever the host is, a `--host` flag included.
     ///
     /// Round 7 found the launcher reading only `OMLX_URL` and the flags, so `OMLX_PORT=8100`
     /// had this check :8000 and assert :8000 while oMLX served :8100.
@@ -82,8 +83,8 @@ enum ProbeTarget {
     /// launcher would resolve any `OMLX_URL` and assert it into `ANTHROPIC_BASE_URL`,
     /// sending a whole session and its bearer token wherever that pointed.
     ///
-    /// `serverFile` is read only when the earlier steps leave host or port open; nil reads
-    /// the real file.
+    /// `serverFile` is read unless the earlier steps settle the port and a host that TLS
+    /// cannot change; nil reads the real file.
     static func resolveChecked(
         arguments: [String],
         environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -123,11 +124,13 @@ enum ProbeTarget {
             port = parsed
         }
 
-        if host == nil || port == nil {
+        var tls = false
+        if port == nil || host.map(connectHost) != defaultHost {
             switch (serverFile ?? { readOmlxServerFile(environment: environment) })() {
             case .absent:
                 break
-            case .values(let fileHost, let filePort):
+            case .values(let fileHost, let filePort, let fileTLS):
+                tls = fileTLS
                 host = host ?? fileHost
                 if port == nil, let filePort {
                     guard (1...65535).contains(filePort) else {
@@ -141,7 +144,7 @@ enum ProbeTarget {
                 return .failure(.unusableAddress(detail: """
                     oMLX's settings file \(path) decides the address omlx launch connects to, and \
                     it cannot be checked: \(reason). Fix the file, or name the address with \
-                    --host and --port.
+                    --host 127.0.0.1 and --port.
                     """))
             }
         }
@@ -149,7 +152,7 @@ enum ProbeTarget {
         var components = URLComponents()
         components.scheme = "http"
         components.port = port ?? defaultPort
-        let rawHost = connectHost(host ?? defaultHost)
+        let rawHost = tls ? defaultHost : connectHost(host ?? defaultHost)
 
         // Bracket IPv6 literals, and *only* those. Round 1 bracketed anything containing
         // a colon, which turned `--host evil.com:9999` into a usable-looking
@@ -289,9 +292,7 @@ enum ProbeTarget {
         // A whitespace-only token is not a credential; treating it as `.known` would
         // assert garbage at the highest precedence *and* suppress the warning that
         // should have fired for not knowing.
-        if let env = environment["OMLX_TOKEN"],
-            !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
+        if let env = nonEmpty(environment["OMLX_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines)) {
             return .known(env)
         }
         return .unknown

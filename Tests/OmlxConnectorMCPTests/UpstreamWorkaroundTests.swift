@@ -29,25 +29,33 @@ final class UpstreamWorkaroundStalenessTests: XCTestCase {
 
     func testNewerInstallNamesBothUpstreamIssues() throws {
         let notice = try XCTUnwrap(
-            UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.7.2"))
+            UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.9.2"))
         // The notice has to be actionable on its own — someone reading it in a
         // terminal should not have to go find out which bugs are meant.
         XCTAssertTrue(notice.contains("2715"), "notice should name jundot/omlx#2715")
         XCTAssertTrue(notice.contains("2716"), "notice should name jundot/omlx#2716")
-        XCTAssertTrue(notice.contains("0.7.2"), "notice should name the installed version")
+        XCTAssertTrue(notice.contains("0.9.2"), "notice should name the installed version")
     }
 
-    func testReleaseCandidateOfTheBaselineIsSilent() {
-        // Baseline is 0.7.0 (moved from 0.6.4 in round 8). The release candidates that led
-        // up to it are *older*, so they must stay silent. This is the direction that breaks
-        // if the comparator ever reads a pre-release tag as an increment.
-        XCTAssertNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.7.0rc1"))
+    func testPreReleasesSortTheWayOmlxNumbersThem() {
+        // oMLX follows PEP 440: 0.8.5.dev1 < 0.8.5rc1 < 0.8.5rc2 < 0.8.5 < 0.8.6rc1.
+        let order = ["0.8.5.dev1", "0.8.5rc1", "0.8.5rc2", "0.8.5", "0.8.6rc1", "0.8.9", "0.8.10.dev1", "0.8.10.dev2",
+                     "0.8.10rc1", "0.8.10"]
+        for (earlier, later) in zip(order, order.dropFirst()) {
+            XCTAssertEqual(OmlxVersion.compare(earlier, later), .orderedAscending, "\(earlier) < \(later)")
+        }
     }
 
-    func testReleaseCandidateOfALaterVersionTriggers() {
-        // The other direction, so neither test can pass by refusing everything:
-        // 0.7.1rc1 is past the baseline even though it is not a final release.
-        XCTAssertNotNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.7.1rc1"))
+    func testADevelopmentReleaseIsReadable() {
+        // `0.8.10.dev2` used to be unparseable, because of the dot before the tag, and the
+        // notice then said that the format of the version had changed.
+        XCTAssertEqual(UpstreamWorkaround.staleness(installedOmlxVersion: "0.8.10.dev2"), .quiet)
+    }
+
+    func testEarlierPreReleaseIsSilentAndALaterOneTriggers() {
+        // Both directions, so that neither can pass by always answering the same.
+        XCTAssertNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.8.10.dev1"))
+        XCTAssertNotNil(UpstreamWorkaround.stalenessNotice(installedOmlxVersion: "0.8.10rc1"))
     }
 
     // `staleness` has three outcomes; `stalenessNotice` reports only one of them. The

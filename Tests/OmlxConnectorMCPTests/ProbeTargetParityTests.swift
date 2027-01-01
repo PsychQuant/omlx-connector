@@ -68,6 +68,24 @@ final class ProbeTargetParityTests: XCTestCase {
         }
     }
 
+    func testTLSMakesOmlxConnectToLoopbackWhateverTheHostIs() {
+        // oMLX 0.8 (`cli.py` _connect_host): with its HTTPS listener on, `launch` uses the plain
+        // listener on 127.0.0.1 and ignores the host, a --host flag included.
+        let tls = ProbeTarget.OmlxServerFile.values(host: "10.0.0.5", port: 8123, tls: true)
+        XCTAssertEqual(url([], file: tls), "http://127.0.0.1:8123")
+        XCTAssertEqual(url(["--host", "10.0.0.5", "--port", "8001"], file: tls), "http://127.0.0.1:8001")
+        guard case .failure = resolve(["--host", "10.0.0.5", "--port", "8001"]) else {
+            return XCTFail("without TLS the same host is remote")
+        }
+    }
+
+    func testAnUnreadableFileMattersWheneverTLSCouldChangeTheHost() {
+        let bad = ProbeTarget.OmlxServerFile.uncheckable(path: "/b/settings.json", reason: "x")
+        guard case .failure = resolve(["--host", "::1", "--port", "8001"], file: bad) else {
+            return XCTFail("the file may turn TLS on, and then oMLX connects to 127.0.0.1")
+        }
+    }
+
     // MARK: inputs this command reads differently from Python
 
     func testOmlxPortThatPythonMightReadDifferentlyRefuses() {
@@ -159,6 +177,18 @@ final class OmlxServerFileTests: XCTestCase {
         XCTAssertEqual(parse(#"{"server":{"port":"8123"}}"#), .values(host: nil, port: 8123),
                        "Python formats a string port into the URL as is")
         XCTAssertEqual(parse(#"{"version":"1.0"}"#), .values(host: nil, port: nil))
+    }
+
+    func testTLSIsReadWithPythonsTruthiness() {
+        func tls(_ value: String) -> ProbeTarget.OmlxServerFile { parse(#"{"tls":{"enabled":\#(value)}}"#) }
+        for on in ["true", "1", #""false""#, "[0]"] {
+            XCTAssertEqual(tls(on), .values(host: nil, port: nil, tls: true), on)
+        }
+        for off in ["false", "0", #""""#, "null", "[]", "{}"] {
+            XCTAssertEqual(tls(off), .values(host: nil, port: nil, tls: false), off)
+        }
+        XCTAssertEqual(parse(#"{"tls":{"port":8443}}"#), .values(host: nil, port: nil))
+        guard case .uncheckable = parse(#"{"tls":true}"#) else { return XCTFail("oMLX stops on this") }
     }
 
     func testBlankFileIsAbsentBecauseOmlxFallsBackToDefaults() {

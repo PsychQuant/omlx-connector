@@ -84,7 +84,7 @@ What the layer adds:
   for a hosted model doing the acting. Swapping in a local model is what this command is
   *for*, so the launch asserts `disableAutoMode` and the session starts in Manual, with
   `auto` absent from the Shift+Tab cycle. That assertion is what does it: observed with
-  Claude Code 2.1.300 and oMLX 0.7.0, the same session without it starts in auto. Pass
+  Claude Code 2.1.300 and oMLX 0.7.0 (October 2026), the same session without it starts in auto. Pass
   `--permission-mode auto` and you are told it was overridden rather than left to find
   out. `OMLX_ALLOW_AUTO_MODE=1` — exactly `1` — keeps auto mode. Note the claim's size:
   the launch *asserts* auto mode off. Managed policy outranks `--settings`, and a
@@ -111,12 +111,9 @@ sets `CLAUDE_CODE_DISABLE_1M_CONTEXT`, but Claude Code honours that only for mod
 it recognizes, and an oMLX-served id never is — it prints a warning saying as much at
 startup. Tracked as [#6](https://github.com/PsychQuant/omlx-connector/issues/6).
 
-It will keep existing after
-[#2715](https://github.com/jundot/omlx/issues/2715) and
-[#2716](https://github.com/jundot/omlx/issues/2716) are fixed — distribution, the
-preflight, and the wider override are worth having on their own — but it should not
-quietly keep asserting a workaround against a version nobody checked. Hence the
-notice.
+**Is it still needed?** Yes, as of oMLX 0.8.10.dev2. Both upstream issues were closed on
+2026-11-02 by a bot, for having no activity, and neither was fixed: `omlx launch claude` still
+passes its configuration as environment variables.
 
 ## What stays on your machine
 
@@ -445,8 +442,8 @@ so leaving one out surfaces as a download error pointing nowhere useful.
 
 ## Related
 
-Two upstream issues found while building usage 1. Both are filed against oMLX and
-remain open — but only the first is worked around here; the second is merely tracked:
+Two upstream issues found while building usage 1. Both were closed as inactive, without a
+fix. Only the first is worked around here; the second is merely tracked:
 
 - [jundot/omlx#2715](https://github.com/jundot/omlx/issues/2715) — `ANTHROPIC_BASE_URL`
   set by the launcher is silently overridden by a `~/.claude/settings.json` `env`
