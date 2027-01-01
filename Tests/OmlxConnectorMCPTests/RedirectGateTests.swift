@@ -11,7 +11,7 @@ import XCTest
 
 /// PR #28 verify report, row 2: the gate checked only the configured URL, and
 /// `URLSession` followed a 307 or 308 to any host, resending the whole prompt there.
-/// A redirect is now followed only to a host the gate itself would accept.
+/// A redirect is now followed only on the machine that was configured.
 final class RedirectPolicyTests: XCTestCase {
 
     private let loopbackBase = URL(string: "http://127.0.0.1:8000")!
@@ -73,6 +73,7 @@ final class RedirectPolicyTests: XCTestCase {
     }
 
     // spectra-scenario: server-credential / An encrypted address redirects / the message keeps https
+    /// The function only: no test makes `request()` receive such a redirect, which needs TLS.
     func testARedirectThatGivesUpEncryptionSaysSo() {
         let base = URL(string: "https://user:pass@gpu.lan")!
         func refusal(_ target: String) -> Error {
@@ -81,15 +82,19 @@ final class RedirectPolicyTests: XCTestCase {
         let downgrade = refusal("http://gpu.lan:8000/SERVER-TEXT")
         // Also as a call with a file reports it, which hides what comes from the server.
         for message in [describeForDisplay(downgrade), describeForDisplay(withoutServerText(downgrade))] {
-            XCTAssertTrue(message.contains("from https to http"), message)
+            XCTAssertTrue(message.contains("without https"), message)
             XCTAssertTrue(message.contains("Keep https in OMLX_BASE_URL"), message)
             XCTAssertTrue(message.contains("https://gpu.lan "), message)
             XCTAssertFalse(message.contains("pass@") || message.contains("8000"), message)
             XCTAssertFalse(message.contains("SERVER-TEXT"), message)
         }
-        let elsewhere = describeForDisplay(refusal("http://other.lan/x"))
-        XCTAssertTrue(elsewhere.contains("http://other.lan"), elsewhere)
-        XCTAssertTrue(elsewhere.contains("only to the machine in OMLX_BASE_URL"), elsewhere)
+        // Another spelling of that machine gets the same answer.
+        for target in ["http://192.0.2.10:8000/x", "http://gpu.lan./x", "http://127.0.0.1:8000/x"] {
+            XCTAssertTrue(describeForDisplay(refusal(target)).contains("Keep https"), target)
+        }
+        let elsewhere = describeForDisplay(refusal("https://other.lan/x"))
+        XCTAssertTrue(elsewhere.contains("https://other.lan"), elsewhere)
+        XCTAssertTrue(elsewhere.contains("only to the host in OMLX_BASE_URL"), elsewhere)
     }
 }
 

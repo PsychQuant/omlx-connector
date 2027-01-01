@@ -17,7 +17,7 @@ import XCTest
 final class LoopbackPolicyTests: XCTestCase {
 
     func testOnlyHttpAndHttpsAreAccepted() throws {
-        for address in ["htps://gpu.lan:8000", "//gpu.lan:8000", "ftp://127.0.0.1:8000"] {
+        for address in ["htps://gpu.lan:8000", "//gpu.lan:8000", "ftp://127.0.0.1:8000", "gpu.lan:8000", "localhost:8000"] {
             XCTAssertThrowsError(
                 try OmlxConfig.resolveBaseURL(
                     environment: ["OMLX_BASE_URL": address, "OMLX_ALLOW_REMOTE": "1"]), address

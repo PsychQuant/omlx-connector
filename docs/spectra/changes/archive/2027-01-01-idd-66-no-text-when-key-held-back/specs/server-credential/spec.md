@@ -4,9 +4,9 @@
 
 When there is a key, the configured address uses `http` and its host is not this machine, the server SHALL stop every call before it sends a request. The message SHALL say that nothing was sent and why, name `OMLX_TOKEN`, say that the text would be unencrypted without the key as well, and name `https` and an SSH forward as the ways to go on. When there is no key, the server SHALL send the request as `OMLX_ALLOW_REMOTE=1` permits.
 
-When the configured address uses `https` and its host is not this machine, the server SHALL NOT follow a redirect to an address that does not use `https`. When that is the same host, the message SHALL say that the redirect led from `https` to `http` and that `https` has to stay in `OMLX_BASE_URL`, also for a call with a file.
+When the configured address uses `https` and its host is not this machine, the server SHALL NOT follow a redirect to an address that does not use `https`. The message SHALL say that the redirect led to an address without `https` and that `https` has to stay in `OMLX_BASE_URL`, also for a call with a file.
 
-When the configured address is on another machine, the server SHALL NOT follow a redirect to this machine: such an address in the answer means the other machine, and a proxy that is set in the system could carry the request elsewhere.
+When the configured address is on another machine, the server SHALL NOT follow a redirect to this machine: in the answer of another machine such an address means that machine, and a proxy that is set in the system could carry the request elsewhere.
 
 #### Scenario: The key would travel unencrypted
 
@@ -50,7 +50,7 @@ When the configured address is on another machine, the server SHALL NOT follow a
 
 - **GIVEN** the configured address `https://user:pass@gpu.lan`, and a redirect to `http://gpu.lan:8000/SERVER-TEXT`
 - **WHEN** the redirect is refused
-- **THEN** the message contains `from https to http` and `Keep https in OMLX_BASE_URL`, and neither `pass@` nor `SERVER-TEXT`
+- **THEN** the message contains `without https` and `Keep https in OMLX_BASE_URL`, and neither `pass@` nor `SERVER-TEXT`
 
 #### Scenario: Another machine redirects to this one
 

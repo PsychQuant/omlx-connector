@@ -30,7 +30,7 @@ enum OmlxConfig {
             .flatMap { $0.isEmpty || $0 == bundlePlaceholder ? nil : $0 }
         let raw = configured ?? defaultBaseURL
         guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
-            throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw)")
+            throw OmlxError.invalidConfiguration("OMLX_BASE_URL is not a valid URL: \(raw). It has to start with http:// or https://.")
         }
         guard ["http", "https"].contains(url.scheme?.lowercased()) else {
             throw OmlxError.invalidConfiguration(
@@ -69,8 +69,8 @@ enum OmlxConfig {
     /// and with `OMLX_ALLOW_REMOTE=1` to the very host that was named. That setting means "the
     /// machine I named is mine", not "any machine that machine points to".
     ///
-    /// From another machine it does not lead back here. `127.0.0.1` in its answer means that
-    /// machine itself, and a proxy set in the system could carry the request elsewhere. Nor
+    /// From any other host it does not lead here. `127.0.0.1` in the answer of another machine
+    /// means that machine, and a proxy set in the system could carry the request elsewhere. Nor
     /// does it lead from `https` to `http` there: the text would go out unencrypted (#66).
     static func permitsRedirect(to target: URL, base: URL) -> Bool {
         guard let host = LoopbackPolicy.writtenHost(of: target),
@@ -87,10 +87,8 @@ enum OmlxConfig {
 
     /// Why a redirect to `target` was not followed. `target` is `nil` when it cannot be read.
     static func redirectRefusal(to target: URL?, base: URL, hiding key: String?) -> OmlxError {
-        if let target, givesUpEncryption(from: base, to: target),
-            LoopbackPolicy.writtenHost(of: target)?.lowercased()
-                == LoopbackPolicy.writtenHost(of: base)?.lowercased()
-        {
+        // Whatever the host: it can be another spelling of the same machine.
+        if let target, givesUpEncryption(from: base, to: target) {
             return .unencryptedRedirectRefused(baseURL: displayAddress(base))
         }
         // Only the address: a login service can put the header it got into the query.
@@ -230,8 +228,8 @@ enum OmlxError: LocalizedError {
         case .redirectRefused(let location):
             return """
                 The oMLX address answered with a redirect to \(sanitizeErrorMessage(location)), \
-                which this server does not follow: content goes only to the machine in \
-                OMLX_BASE_URL. Check that OMLX_BASE_URL points at oMLX \
+                which this server does not follow: content goes only to the host in OMLX_BASE_URL, \
+                or to another address of this machine if that host is one. Check that OMLX_BASE_URL points at oMLX \
                 itself, not at a proxy or another service.
                 """
         case .apiKeyRequired(let baseURL, let onThisMachine):
@@ -260,8 +258,8 @@ enum OmlxError: LocalizedError {
                 """
         case .unencryptedRedirectRefused(let baseURL):
             return """
-                The server at \(baseURL) answered with a redirect from https to http. It was not \
-                followed, because the text would go out unencrypted. Keep https in OMLX_BASE_URL, \
+                The server at \(baseURL) answered with a redirect to an address without https. It \
+                was not followed, because the text could go out unencrypted. Keep https in OMLX_BASE_URL, \
                 and correct the redirect on that server.
                 """
         case .httpError(let status, let message):
@@ -584,7 +582,7 @@ actor OmlxClient: OmlxClienting {
 // MARK: - Redirects
 
 /// Follows a redirect only where `OmlxConfig.permitsRedirect` allows it, and otherwise
-/// hands the 3xx response back to `request()`, which reports it as `redirectRefused`.
+/// hands the 3xx response back to `request()`, which reports why (`redirectRefusal`).
 /// The key stays with the configured address: `URLSession` copies headers to the new
 /// request, and which ones it drops is up to the system, so both cases are set here.
 final class RedirectGate: NSObject, URLSessionTaskDelegate, Sendable {
