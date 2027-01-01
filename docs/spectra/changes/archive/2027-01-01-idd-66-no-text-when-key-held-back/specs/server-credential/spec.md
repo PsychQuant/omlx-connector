@@ -1,0 +1,153 @@
+## ADDED Requirements
+
+### Requirement: Nothing is sent unencrypted in place of the key
+
+When there is a key, the configured address uses `http` and its host is not this machine, the server SHALL stop every call before it sends a request. The message SHALL say that nothing was sent and why, name `OMLX_TOKEN`, and name `https` and an SSH forward as the ways to go on. When there is no key, the server SHALL send the request as `OMLX_ALLOW_REMOTE=1` permits.
+
+When the configured address uses `https` and its host is not this machine, the server SHALL NOT follow a redirect to an address on another machine that does not use `https`.
+
+#### Scenario: The key would travel unencrypted
+
+- **WHEN** there is a key, and the configured address uses `http` on another machine
+- **THEN** no request leaves this machine, and the error says so
+
+##### Example: no request leaves
+
+- **GIVEN** a configured address with `http` on a host that is not this machine, a server there that records the requests, and the key `secret-7f3a`
+- **WHEN** the models are listed and a completion is requested
+- **THEN** the server has received no request, and both errors contain `Nothing was sent`, `OMLX_TOKEN`, `https` and `SSH forward`, and not the key
+
+##### Example: there is no key
+
+- **GIVEN** the same address and server, and no key
+- **WHEN** a completion is requested
+- **THEN** the server receives one request
+
+##### Example: the program stops the call
+
+- **GIVEN** `OMLX_BASE_URL` is `http://gpu.invalid:8000`, `OMLX_ALLOW_REMOTE` is `1` and `OMLX_TOKEN` is `secret-7f3a`
+- **WHEN** the program is started with `--ping`
+- **THEN** it ends with exit status 1, and its message contains `Nothing was sent` and not the key
+
+#### Scenario: An encrypted address redirects
+
+- **WHEN** the configured address uses `https` and the server there answers with a redirect
+- **THEN** the redirect is followed only where the text stays encrypted or on this machine
+
+##### Example: where the redirect may lead
+
+| configured address | target of the redirect | followed |
+|---|---|---|
+| `https://gpu.lan` | `https://gpu.lan/v2/x` | yes |
+| `https://gpu.lan` | `https://gpu.lan:8443/x` | yes |
+| `https://gpu.lan` | `http://gpu.lan/x` | no |
+| `https://gpu.lan` | `http://127.0.0.1:8000/x` | yes |
+| `http://gpu.lan` | `https://gpu.lan/x` | yes |
+
+## MODIFIED Requirements
+
+### Requirement: The key goes only to the configured address
+
+When there is a key, the server SHALL send it as `Authorization: Bearer <key>` with every request to the configured address. There is one exception: when the configured address uses `http` and its host is not this machine, the server SHALL NOT send the key, nor anything else (see "Nothing is sent unencrypted in place of the key"). When a redirect is followed to a different scheme, host or port than the configured address, the redirected request SHALL NOT carry the key. A request to an address on this machine SHALL NOT go through a proxy, also when one is set in the system. The server cannot tell whether the program at the configured address is oMLX.
+
+#### Scenario: oMLX runs on this machine
+
+- **WHEN** a key is set and the configured address is on this machine
+- **THEN** every request carries the key
+
+##### Example: both kinds of request carry the key
+
+- **GIVEN** a server on 127.0.0.1 that records the requests, and the key `secret-7f3a`
+- **WHEN** the models are listed and a completion is requested
+- **THEN** both requests have the header `Authorization: Bearer secret-7f3a`
+
+##### Example: no key, no header
+
+- **GIVEN** the same server and no key
+- **WHEN** a completion is requested
+- **THEN** the request has no `Authorization` header
+
+#### Scenario: oMLX runs on another machine
+
+- **WHEN** `OMLX_ALLOW_REMOTE=1` is set and the configured address is on another machine
+- **THEN** the key is sent over `https`, and over `http` nothing is sent
+
+##### Example: where the key may go
+
+| configured address | the key is sent |
+|---|---|
+| `http://127.0.0.1:8000` | yes |
+| `http://localhost:8000` | yes |
+| `https://gpu.lan` | yes |
+| `http://gpu.lan:8000` | no |
+
+#### Scenario: The server answers with a redirect
+
+- **WHEN** a redirect is followed
+- **THEN** the redirected request carries the key only when its scheme, host and port are those of the configured address
+
+##### Example: another port on this machine
+
+- **GIVEN** a server on 127.0.0.1 that answers with a redirect to a second server on another port of 127.0.0.1, and a key
+- **WHEN** a completion is requested
+- **THEN** the second server receives the request without an `Authorization` header
+
+##### Example: the same address
+
+- **GIVEN** a server on 127.0.0.1 that answers the first request with a redirect to another path on itself, and a key
+- **WHEN** a completion is requested
+- **THEN** both requests have the header with the key
+
+---
+
+#### Scenario: A proxy is set in the system
+
+- **WHEN** the configured address is on this machine
+- **THEN** the server connects to it directly
+
+##### Example: the settings of a connection
+
+- **GIVEN** the configured address `http://127.0.0.1:8000`
+- **WHEN** the connection is set up
+- **THEN** its list of proxies is empty, and not the one of the system
+
+---
+
+### Requirement: A refused request says what to do
+
+When oMLX answers with status 401, the server SHALL report one of three causes and what to do about it, and SHALL NOT repeat the text of the server:
+
+- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX. When the configured address is on this machine, it adds that the user can let oMLX skip the check for programs on this machine; otherwise, that the key goes to another machine only over `https`;
+- the key was sent: the message says that oMLX refused it and that `OMLX_TOKEN` has to match an API key of oMLX;
+- there is a key, but it was held back because the request was redirected to another address: the message says so.
+
+#### Scenario: oMLX answers with 401
+
+- **WHEN** oMLX answers a request with status 401
+- **THEN** the error names `OMLX_TOKEN` and the cause
+
+##### Example: no key is set
+
+- **GIVEN** a server that answers with 401, and no key
+- **WHEN** the models are listed
+- **THEN** the error says that the server requires an API key and to set `OMLX_TOKEN`
+
+##### Example: the key is wrong
+
+- **GIVEN** a server that answers with 401, and the key `secret-7f3a`
+- **WHEN** the models are listed
+- **THEN** the error says that the server refused the key in `OMLX_TOKEN`
+
+##### Example: the redirect target wants a key
+
+- **GIVEN** a server that answers with a redirect to a second server on another port, which answers with 401, and a key
+- **WHEN** the models are listed
+- **THEN** the error says that `OMLX_TOKEN` was not sent, because the request was redirected to another address
+
+---
+
+##### Example: no key for another machine
+
+- **GIVEN** a configured address on a host that is not this machine, a server there that answers with 401, and no key
+- **WHEN** the models are listed
+- **THEN** the error says to set `OMLX_TOKEN` and that the key goes to another machine only over `https`, and does not say that oMLX can skip the check

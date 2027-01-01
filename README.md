@@ -435,7 +435,8 @@ What follows is about the MCP server.
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
 not get it, and another machine gets it only over `https` or through an SSH forward. When oMLX refuses a request, the
-error says whether the key is missing, wrong or was held back.
+error says whether the key is missing, wrong or was held back. With a key and an `http` address on
+another machine, nothing is sent at all.
 
 Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
 oMLX app (`auth.skip_api_key_verification` in its settings file). It has an effect only while
@@ -525,10 +526,9 @@ That setting lets both commands send to an address on the network, so oMLX on B 
 there, and everyone on that network can reach it.
 
 - `omlx-claude` can use only `http`. The text and the key travel unencrypted.
-- The MCP server never sends the key to another machine over `http`. **It can still send the
-  text**, unencrypted, before oMLX refuses the request
-  ([#66](https://github.com/PsychQuant/omlx-connector/issues/66)). So give it only an `https`
-  address, with a certificate that A trusts.
+- The MCP server sends nothing to another machine over `http` when `OMLX_TOKEN` is set. **Without
+  a key it sends the text**, unencrypted. So give it only an `https` address, with a certificate
+  that A trusts.
 - With `https` turned on, oMLX offers `http` only on B itself. So one oMLX cannot serve both
   commands in this way.
 

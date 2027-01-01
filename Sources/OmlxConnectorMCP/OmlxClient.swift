@@ -63,12 +63,15 @@ enum OmlxConfig {
     /// wherever the `Location` header points (PR #28 verify report, row 2). So a redirect
     /// is followed only to a host the gate accepts without the opt-in, or to the very host
     /// that was configured: `OMLX_ALLOW_REMOTE=1` means "the machine I named is mine",
-    /// not "any machine that machine points to".
+    /// not "any machine that machine points to". Nor may it lead from `https` to `http` there:
+    /// the text would be sent again, unencrypted (#66).
     static func permitsRedirect(to target: URL, base: URL) -> Bool {
         guard let host = LoopbackPolicy.writtenHost(of: target) else { return false }
         if isLoopback(host) { return true }
         guard let configuredHost = LoopbackPolicy.writtenHost(of: base) else { return false }
-        return host.lowercased() == configuredHost.lowercased()
+        let keepsEncryption =
+            base.scheme?.lowercased() != "https" || target.scheme?.lowercased() == "https"
+        return keepsEncryption && host.lowercased() == configuredHost.lowercased()
     }
 
     /// The API key for oMLX, from `OMLX_TOKEN` (#21), or `nil` when there is none.
@@ -92,7 +95,8 @@ enum OmlxConfig {
     }
 
     /// Whether the key may be sent to `url`: to this machine always, to another machine
-    /// (which needs `OMLX_ALLOW_REMOTE=1` anyway) only encrypted.
+    /// (which needs `OMLX_ALLOW_REMOTE=1` anyway) only encrypted. When it may not, the text
+    /// stays here too (#66).
     static func permitsToken(to url: URL) -> Bool {
         url.scheme?.lowercased() == "https" || isLoopback(url.host ?? "")
     }
@@ -163,6 +167,7 @@ enum OmlxError: LocalizedError {
     case apiKeyRequired(baseURL: String, onThisMachine: Bool = true)
     case apiKeyRefused(baseURL: String)
     case apiKeyHeldBack(reason: String)
+    case unencryptedKeyRefused(baseURL: String)
     case httpError(status: Int, message: String)
     case requestFailed(_ what: String)
     case emptyResponse
@@ -221,6 +226,12 @@ enum OmlxError: LocalizedError {
                 """
         case .apiKeyHeldBack(let reason):
             return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"
+        case .unencryptedKeyRefused(let baseURL):
+            return """
+                Nothing was sent: \(baseURL) is not this machine, and http would send the text and \
+                the API key in OMLX_TOKEN unencrypted. Use an https address, or an SSH forward to a \
+                port on this machine.
+                """
         case .httpError(let status, let message):
             return "oMLX returned HTTP \(status): \(message)"
         case .requestFailed(let what):
@@ -458,11 +469,16 @@ actor OmlxClient: OmlxClienting {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw OmlxError.invalidConfiguration("could not build URL for path \(path)")
         }
+        // Before the request, not only before the header: without the key oMLX would refuse
+        // it, after the text has crossed the network unencrypted (#66).
+        guard authToken == nil || OmlxConfig.permitsToken(to: baseURL) else {
+            throw OmlxError.unencryptedKeyRefused(baseURL: OmlxConfig.displayAddress(baseURL))
+        }
 
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let authToken, OmlxConfig.permitsToken(to: baseURL) {
+        if let authToken {
             req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -525,11 +541,6 @@ actor OmlxClient: OmlxClienting {
         guard authToken != nil else {
             return .apiKeyRequired(
                 baseURL: configured, onThisMachine: OmlxConfig.isLoopback(baseURL.host ?? ""))
-        }
-        guard OmlxConfig.permitsToken(to: baseURL) else {
-            return .apiKeyHeldBack(
-                reason: "\(configured) is not this machine, and http would send the key "
-                    + "unencrypted. Use an https address, or an SSH forward to a port on this machine.")
         }
         guard OmlxConfig.isSameAddress(address, baseURL) else {
             return .apiKeyHeldBack(

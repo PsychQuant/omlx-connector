@@ -53,6 +53,24 @@ final class RedirectPolicyTests: XCTestCase {
         XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "http://127.0.0.1:9000/x")!, base: remoteBase))
         XCTAssertFalse(OmlxConfig.permitsRedirect(to: URL(string: "http://other.lan:8000/x")!, base: remoteBase))
     }
+
+    // spectra-scenario: server-credential / An encrypted address redirects / where the redirect may lead
+    func testARedirectDoesNotGiveUpEncryption() {
+        let rows: [(base: String, target: String, followed: Bool)] = [
+            ("https://gpu.lan", "https://gpu.lan/v2/x", true),
+            ("https://gpu.lan", "https://gpu.lan:8443/x", true),
+            ("https://gpu.lan", "http://gpu.lan/x", false),
+            ("HTTPS://gpu.lan", "HTTP://GPU.LAN:8000/x", false),
+            ("https://gpu.lan", "http://127.0.0.1:8000/x", true),
+            ("http://gpu.lan", "https://gpu.lan/x", true),
+            ("https://127.0.0.1:8443", "http://127.0.0.1:8000/x", true),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                OmlxConfig.permitsRedirect(to: URL(string: row.target)!, base: URL(string: row.base)!),
+                row.followed, "\(row.base) -> \(row.target)")
+        }
+    }
 }
 
 /// End to end, against real sockets on 127.0.0.1: the server named in the setting

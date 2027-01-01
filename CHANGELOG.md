@@ -11,6 +11,15 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 - The descriptions of the tools no longer say that the model runs on this machine: with such a
   forward it does not. (#26)
 
+### Fixed
+
+- With `OMLX_ALLOW_REMOTE=1`, an `http` address on another machine and a key in `OMLX_TOKEN`, the
+  MCP server held the key back but still sent the text, unencrypted. Now it sends nothing and says
+  why. This also stops a setup that worked until now: an oMLX there that does not check the key.
+  Use `https`, or an SSH forward. (#66)
+- A redirect from `https` to `http` on another machine is no longer followed. It would send the
+  text again, unencrypted. (#66)
+
 ## 0.4.0 (2027-01-01)
 
 ### Added
