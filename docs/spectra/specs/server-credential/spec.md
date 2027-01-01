@@ -194,7 +194,7 @@ code:
 ---
 ### Requirement: Messages do not contain the key
 
-No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it, or with control characters in it. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message, and one that says that nothing was sent, SHALL show only the scheme, host and port of the configured address, and so no password in it.
+No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it, or with control characters in it. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message, and one that says that nothing was sent, SHALL show only the scheme, host and port of the configured address, and so no password in it. When the server names the address of oMLX, in an error, in `--ping` or in the line that it writes when it starts, it SHALL show the scheme, the host and the port and nothing else.
 
 #### Scenario: oMLX repeats the key in an error
 
@@ -234,6 +234,12 @@ code:
   - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
   - Sources/OmlxConnectorMCP/OmlxClient.swift
 -->
+
+##### Example: a server that is not there
+
+- **GIVEN** the configured address `http://user:secret@127.0.0.1:1/v1`, and no server there
+- **WHEN** a request fails
+- **THEN** the error names `http://127.0.0.1:1` and not the password
 
 ---
 ### Requirement: Nothing is sent unencrypted in place of the key

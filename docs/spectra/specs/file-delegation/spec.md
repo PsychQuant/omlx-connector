@@ -123,7 +123,7 @@ The input SHALL be a regular file of at most 10 MB with UTF-8 text in it, and no
 ---
 ### Requirement: The output file is new and private
 
-The server SHALL create the output file itself, with read and write access for the user only, from the moment it is created, also when the folder has an access list that new files take over. A disk without access lists, such as exFAT, SHALL be accepted; such a disk does not keep other users out. It SHALL NOT replace or change anything that exists at that path, also not a symbolic link. Before the model is asked, it SHALL refuse a path that exists or that cannot be the name of a file, a folder that does not exist, a folder that the user cannot write in, a hidden file, a hidden folder, and `~/Library` except `CloudStorage` and `Mobile Documents`, by whatever path the folder is named. Programs take their settings, and the system what to start, from such places. When the result cannot be written completely, the file SHALL be removed and the call SHALL fail. When the folder refuses to delete it, the file SHALL be emptied, and the error SHALL say that it is still there.
+The server SHALL create the output file itself, with read and write access for the user only, from the moment it is created, also when the folder has an access list that new files take over. A disk without access lists, such as exFAT, SHALL be accepted; such a disk does not keep other users out. It SHALL NOT replace or change anything that exists at that path, also not a symbolic link. Before the model is asked, it SHALL refuse a path that exists or that cannot be the name of a file, a folder that does not exist, a folder that the user cannot write in, a hidden file, a hidden folder, and `~/Library` except `CloudStorage` and `Mobile Documents`, by whatever path the folder is named. Programs take their settings, and the system what to start, from such places. When the result cannot be written completely, the file SHALL be removed and the call SHALL fail. When the caller cancels the call before the file is complete, there SHALL be no output file. When the folder refuses to delete it, the file SHALL be emptied, and the error SHALL say that it is still there.
 
 #### Scenario: The output path cannot be used
 
@@ -184,6 +184,17 @@ The server SHALL create the output file itself, with read and write access for t
 - **WHEN** the output file is created there
 - **THEN** it is created without one, and when it has taken over a list from the folder after all, the call fails and there is no file
 
+#### Scenario: The caller cancels
+
+- **WHEN** a file call is cancelled before its file is complete
+- **THEN** there is no output file
+
+##### Example: while the file is written
+
+- **GIVEN** a call that is cancelled when its file is about to be created
+- **WHEN** the file is written
+- **THEN** the call ends as cancelled, and there is no output file
+
 ---
 ### Requirement: Descriptions say what each form protects
 
@@ -216,3 +227,25 @@ When oMLX does not answer within the time limit, the error of any tool SHALL nam
 - **GIVEN** a server that answers after 1.3 seconds, and a limit of 0.5 seconds
 - **WHEN** `local_summarize` is called with a text, and with file paths
 - **THEN** both errors contain `did not answer within 0.5 seconds`, `OMLX_TIMEOUT` and the address
+
+---
+### Requirement: The name of the model is a known one
+
+The name of the model in the reply of every tool SHALL be the one that was asked for or one that oMLX lists: an answer is made from the text and can hold any name. The server SHALL keep the list when it has got it, so that it does not ask again for every answer.
+
+#### Scenario: An answer names a model
+
+- **WHEN** oMLX answers with the name of another model than the one that was asked for
+- **THEN** the reply holds that name only when oMLX lists it
+
+##### Example: a model name from the answer
+
+- **GIVEN** an oMLX that lists the model `listed`, a request for `asked`, and an answer that names `SECRET sentence`, `listed` or `asked`
+- **WHEN** the name of the model is passed on
+- **THEN** it is `asked`, `listed` and `asked`
+
+##### Example: the list of models
+
+- **GIVEN** an oMLX that answers as `listed`, and cannot give its list the first time
+- **WHEN** one answer arrives, and then four at once
+- **THEN** the names are `asked` and four times `listed`, and the list was asked for twice
