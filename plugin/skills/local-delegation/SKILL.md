@@ -7,7 +7,8 @@ description: Use when about to process content that may not be safe to send to a
 
 You have `local_summarize`, `local_rewrite`, `local_classify`, `local_complete`, and
 `local_models` available. They run on a local model via oMLX: on this machine, or on another
-Mac of the user's if they set that up.
+Mac of the user's if they set that up. You cannot tell which, so do not promise that a text stays
+on this machine.
 
 **You are a cloud model. Text that you have read has already left this machine.** So has
 text that you write into a tool call, and text in a reply. The tools take their input in
@@ -78,7 +79,8 @@ Beyond authorship, delegate locally when:
 - **The content identifies a living person who is not the user.** Names with medical,
   financial, legal, or disciplinary context. Even your own notes about a third party
   fall here.
-- **You are offline or want to stay that way.** A local model works with no network.
+- **You are offline or want to stay that way.** A local model works with no network, when
+  oMLX runs on this machine.
 
 ## What this costs
 
@@ -135,7 +137,9 @@ the run.
 ## When the server is not running
 
 Every tool fails with a message naming the fix: start oMLX with `open -a oMLX` (or
-`omlx start`). If oMLX is not installed at all, say so plainly rather than silently
+`omlx start`). If the user's oMLX is on another Mac, the SSH forward to it
+may be down instead. Ask before you start an oMLX here: it could take the port of the forward.
+If oMLX is not installed at all, say so plainly rather than silently
 falling back to processing the content in the cloud — that fallback is precisely the
 outcome the user was trying to avoid.
 

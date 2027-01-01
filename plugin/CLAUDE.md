@@ -32,7 +32,7 @@ frequently confused for each other. The axis is **who answers the user**.
 | Who answers | the local model | Claude |
 | The local model is | the agent itself | a tool Claude calls |
 | Claude present | no | yes |
-| Works offline | yes | no |
+| Works offline | yes, when oMLX runs on this Mac | no |
 
 When a user asks "what can the local model do", establish which arrangement they
 mean before answering. Capability measured under usage 1 does not transfer: usage 1
@@ -77,6 +77,8 @@ Unload when done:
 curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
+If oMLX has an API key, this needs an `Authorization: Bearer` header. Let the user run it then.
+
 **Quality floor.** Smaller models fail in ways that are easy to miss because the
 output still reads fluently. Two observed on a 0.6B model: Traditional and
 Simplified Chinese mixed within one sentence when Traditional was requested; and
@@ -96,6 +98,8 @@ paths does not return it.
 ## When the server is not running
 
 Every tool fails with a message naming the fix (`open -a oMLX`, or `omlx start`).
+If the user's oMLX is on another Mac, the SSH forward to it
+may be down instead. Ask before you start an oMLX here: it could take the port of the forward.
 If oMLX is not installed at all, say so plainly. **Do not quietly fall back to
 processing the content yourself** — the user chose these tools precisely so that the
 content would not reach a cloud API, and silently doing it anyway defeats the reason

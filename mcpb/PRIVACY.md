@@ -1,8 +1,8 @@
 # Privacy
 
 This server sends text to the oMLX server at the address you set, by default on your own
-machine, and to nothing else. Whether the text has reached a cloud model by another way
-depends on how you hand it over.
+machine, and to nothing else (a redirect is described below). Whether the text has reached a
+cloud model by another way depends on how you hand it over.
 
 ## Text in the conversation, and text in a file
 
@@ -14,8 +14,9 @@ To keep a text from the cloud model, do not paste it. Name a file: the tools acc
 `input_path` and `output_path`. This server then reads the file, sends the text to oMLX,
 writes the result to the new file, and answers with the two paths, the size of the input,
 the model, the time, whether the result was cut off, and for `local_classify` whether the
-answer was one of the categories (not which). The reply and the error messages hold nothing of the text. This protects the text as long as
-nothing else shows the two files to the cloud model.
+answer was one of the categories (not which). The reply and the error messages hold nothing
+of the text. This protects the text as long as nothing else shows the two files to the cloud
+model.
 
 ## Where your content goes
 
@@ -40,23 +41,23 @@ addresses (`0127.0.0.1`, `127.1`, `0x7f.0.0.1`), are refused. The same check app
 redirects: if the server at the configured address answers with a redirect to a host the
 check would refuse, the redirect is not followed and nothing is sent there.
 
-**A loopback port can still lead elsewhere.** If the port you configure is an SSH
-forward, or any other tunnel or proxy listening on this machine, the text goes on to the
-machine at the other end of it. This server cannot see past the local port. Setting up
-such a forward is the same decision as `OMLX_ALLOW_REMOTE=1`, made in your SSH
-configuration instead: use it only to reach a machine you control. The README says how:
-[Using an oMLX on another Mac you own](https://github.com/PsychQuant/omlx-connector#using-an-omlx-on-another-mac-you-own).
+**A loopback port can still lead elsewhere.** If the port you configure is an SSH forward,
+or any other tunnel or proxy listening on this machine, the text goes on to the machine at
+the other end of it. This server cannot see past the local port. Setting up such a forward
+is the same decision as `OMLX_ALLOW_REMOTE=1`, made in your SSH configuration instead: use
+it only to reach a machine you control. The README says how: [Using an oMLX on another Mac
+you own](https://github.com/PsychQuant/omlx-connector#using-an-omlx-on-another-mac-you-own).
 
-If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named,
-unencrypted unless the address starts with `https://`. An SSH forward encrypts it. The guarantee then becomes whatever that host and network provide. Only
-use it for a machine you control on a network you trust. The setting covers that host
-only: if it answers with a redirect, the redirect is followed to the same host or back to
-this machine, and refused to any other host.
+If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named, unencrypted
+unless the address starts with `https://`. The guarantee then becomes whatever that host and
+network provide. Only use it for a machine you control on a network you trust. The setting
+covers that host only: if it answers with a redirect, the redirect is followed to the same
+host or back to this machine, and refused to any other host.
 
 **The API key.** If oMLX requires a key and `OMLX_TOKEN` is set, the key is sent with each
 request to the configured address, and nowhere else: a redirect to another address does not
-get it, and another machine gets it only over `https`. It is not written to a file and does
-not appear in error messages.
+get it, and another machine gets it only over `https`, or through an SSH forward, which
+encrypts it. It is not written to a file and does not appear in error messages.
 
 ## What is collected
 

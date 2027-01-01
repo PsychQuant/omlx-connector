@@ -232,7 +232,7 @@ final class OmlxConnectorServer {
             Tool(
                 name: "local_models",
                 description: """
-                    List the models available on the local oMLX server, with each one's context \
+                    List the models available on the user's oMLX server, with each one's context \
                     window and whether it is currently loaded in memory. An already-loaded model \
                     answers immediately; a cold one costs a load first.
                     """,

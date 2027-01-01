@@ -424,10 +424,16 @@ final class FileDelegationTests: XCTestCase {
     /// forward, which this server cannot see (#26).
     func testNoDescriptionSaysWhereTheModelRuns() throws {
         for tool in OmlxConnectorServer.defineTools() {
-            let description = try XCTUnwrap(tool.description)
-            XCTAssertFalse(description.contains("this machine"), tool.name)
+            // With the descriptions of the parameters.
+            let schema = String(decoding: try JSONEncoder().encode(tool.inputSchema), as: UTF8.self)
+            let text = try XCTUnwrap(tool.description) + schema
+            for claim in ["this machine", "this Mac", "this computer", "stays on", "never leaves"] {
+                XCTAssertFalse(text.contains(claim), "\(tool.name): \(claim)")
+            }
         }
-        XCTAssertFalse(MCPIdentity.helpMessage.contains("running on this machine"))
+        let help = MCPIdentity.helpMessage.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        XCTAssertFalse(help.contains("running on this machine"))
+        XCTAssertTrue(help.contains("or one on another Mac you own"))
     }
 
     // spectra-scenario: file-delegation / An agent reads the tool list / the tool list
