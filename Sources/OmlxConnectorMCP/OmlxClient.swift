@@ -329,11 +329,11 @@ protocol OmlxClienting: Sendable {
 
 actor OmlxClient: OmlxClienting {
     private let baseURL: URL
-    private let session: URLSession
+    nonisolated let session: URLSession
     private let decoder = JSONDecoder()
     private let configuredModel: String?
     private let authToken: String?
-    nonisolated let timeout: TimeInterval
+    private let timeout: TimeInterval
 
     /// The client of most tools, and the one of `local_translate`, which waits longer.
     static func pair(

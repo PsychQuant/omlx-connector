@@ -33,7 +33,7 @@ if arguments.contains("--ping") {
         let models = try await client.listModels()
         let loaded = models.filter(\.loaded).map(\.id)
         print("\(AppVersion.name) \(AppVersion.current)")
-        print("server:  \(baseURL.absoluteString) — reachable")
+        print("server:  \(OmlxConfig.displayAddress(baseURL)) — reachable")
         print("models:  \(models.count) available")
         print("loaded:  \(loaded.isEmpty ? "none (first call will pay a cold start)" : loaded.joined(separator: ", "))")
         if let configured = OmlxConfig.defaultModel() {
@@ -50,7 +50,7 @@ if arguments.contains("--ping") {
 // Banner goes to stderr so it cannot corrupt the stdio JSON-RPC stream.
 if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
     FileHandle.standardError.write(
-        Data("\(AppVersion.name) \(AppVersion.current) → \(baseURL.absoluteString)\n".utf8))
+        Data("\(AppVersion.name) \(AppVersion.current) → \(OmlxConfig.displayAddress(baseURL))\n".utf8))
 }
 
 let server = await OmlxConnectorServer(client: client, translationClient: translationClient)

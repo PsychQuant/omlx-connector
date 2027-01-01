@@ -260,9 +260,9 @@ Nobody has checked the translation: that is why the original is next to it.
 A long document takes long: 100 pages are about 20 minutes on a fast Mac. The tool reports its
 progress, so Claude Code does not give up on it.
 
-Claude gets the two paths, the size of the input, the numbers of pages and parts, which of them
-failed, were cut off or have numbers to check, the model and the time. It gets nothing of the
-text. An agent that goes looking can still learn a little from the lists, because it chooses
+Claude gets the name of the task, the two paths, the size of the input, the numbers of pages and parts, which of them
+failed, were cut off or have numbers to check, the model, the time, and a fixed note on what to do
+with the file. It gets nothing of the text. An agent that goes looking can still learn a little from the lists, because it chooses
 `language`: look at that word when you approve the call. The page asks browsers not to
 translate it, because Chrome would send the text to Google.
 

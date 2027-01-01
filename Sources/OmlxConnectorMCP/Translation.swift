@@ -116,6 +116,7 @@ enum Translation {
         var failures = 0
         var lastError: Error = OmlxError.emptyResponse
         while used == nil, let index = queue.next() {
+            try Task.checkCancellation()
             do {
                 let result = try await request(parts[index], language: language, model: model, client: client)
                 used = result.model
@@ -137,7 +138,8 @@ enum Translation {
         await withTaskGroup(of: (Int, Outcome, Bool).self) { group in
             func fill() {
                 // Four in a row that are not about their text: the server has gone. It is back
-                // when it translates or refuses the text of a request that is still running.
+                // when it answers one that is still running: with a translation, with nothing,
+                // or with a refusal of the text.
                 while running < parallelRequests, unanswered < parallelRequests, !Task.isCancelled,
                     let index = queue.next()
                 {
@@ -267,7 +269,10 @@ enum Translation {
             }
             // `pdftotext` writes a minus as a hyphen, a real minus or an en dash.
             let hasSign = start > 0 && "-−–－‐".contains(characters[start - 1])
-            found.append(Number(digits: digits, sign: hasSign ? sign(after: start - 1, in: characters) : .none))
+            var sign = hasSign ? sign(after: start - 1, in: characters) : .none
+            // This one is a minus sign and never a hyphen.
+            if sign == .unclear, characters[start - 1] == "−" { sign = .minus }
+            found.append(Number(digits: digits, sign: sign))
             index = end
         }
         return found
@@ -281,7 +286,7 @@ enum Translation {
     private static func sign(after position: Int, in characters: [Character]) -> Sign {
         guard position > 0, let scalar = characters[position - 1].unicodeScalars.first else { return .minus }
         let before = characters[position - 1]
-        if isDigit(before) || ("０"..."９").contains(before) || ")]}）.".contains(before) { return .none }
+        if isDigit(before) || ("０"..."９").contains(before) || ")]}）］｝】〕」』.".contains(before) { return .none }
         switch scalar.value {
         case 0x2E80...0x2FFF, 0x3005...0x3007, 0x3040...0xD7FF, 0xF900...0xFAFF, 0xFF66...0xFFDC, 0x20000...0x3FFFF:
             return .unclear
@@ -320,7 +325,7 @@ enum Translation {
             }
             rows += """
                 <section><h2>\(unit) \(escape(part.label))</h2>
-                <div class="text">\(escape(part.text.trimmingCharacters(in: .newlines)))</div>
+                <div class="text">\(escape(part.text))</div>
                 <div>\(right)</div></section>
 
                 """
@@ -340,7 +345,6 @@ enum Translation {
             .text { white-space: pre-wrap; overflow-wrap: anywhere; }
             .note { opacity: .7; margin: 0 0 1em; }
             .warning { color: #c2410c; margin: 0 0 1em; }
-            @media (max-width: 800px) { section { grid-template-columns: 1fr; gap: 1em; } }
             </style></head><body>
             <h1>\(escape(title))</h1>
             <p class="note">Translated into \(escape(language)) by \(escape(model)). Left: the original. Right: the translation. Nobody has checked it.</p>

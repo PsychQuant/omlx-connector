@@ -159,7 +159,7 @@ final class TranslationTests: XCTestCase {
     func testTooManyPartsAreRefused() async throws {
         let model = FakeModel()
         let result = try await translate(String(repeating: "a\u{0C}", count: 2001), with: model)
-        XCTAssertTrue(result.failed && result.reply.contains("2001 parts are too many"), result.reply)
+        XCTAssertTrue(result.failed && result.reply.contains("more than 2000 parts are too many"), result.reply)
         let count = await model.requests.count
         XCTAssertEqual(count, 0)
     }
@@ -169,6 +169,7 @@ final class TranslationTests: XCTestCase {
         for (text, first) in [
             ("aaaa bbbb\n\ncccc dddd", "aaaa bbbb\n\n"), ("aaaa bbbb\ncccc dddd", "aaaa bbbb\n"),
             ("你真的這樣想？我不這樣想", "你真的這樣想？"), ("So? Yes! And more words", "So? Yes! "),
+            ("Is it? Yes it is not", "Is it? "), ("Go on! Yes it is so", "Go on! "), ("So it. Yes it is so", "So it. "),
             ("aaaa bbbb cccc dddd", "aaaa bbbb "), ("aaaabbbbccccdddd", "aaaabbbbcccc"),
             ("a\n\nbbbbbbb cccccccc", "a\n\nbbbbbbb "),
         ] {
@@ -199,7 +200,7 @@ final class TranslationTests: XCTestCase {
             if prompt.contains("bad") { return .fails(.httpError(status: 400, message: "SECRET quote")) }
             return prompt.contains("long") ? .cutOff : .normal
         }
-        let result = try await translate("bad one\u{0C}good\u{0C}long\u{0C}bad two\u{0C}end SECRET", with: model)
+        let result = try await translate("bad one SECRET\u{0C}good\u{0C}long\u{0C}bad two\u{0C}end SECRET", with: model)
         let reply = try fields(result.reply)
         XCTAssertEqual(reply["failed"] as? [String], ["1", "4"])
         XCTAssertEqual(reply["cut_off"] as? [String], ["3"])
@@ -290,6 +291,7 @@ final class TranslationTests: XCTestCase {
         }
         let result = try await translate((1...9).map(String.init).joined(separator: "\u{0C}"), with: model)
         XCTAssertEqual(try fields(result.reply)["failed"] as? [String], ["1", "2"])
+        for page in 3...9 { XCTAssertTrue(result.html?.contains(">T:\(page)<") == true, "\(page)") }
     }
 
     // spectra-scenario: file-translation / The document contains HTML / a password in the address
@@ -333,6 +335,13 @@ final class TranslationTests: XCTestCase {
         }
         let result = try await translate((1...20).map(String.init).joined(separator: "\u{0C}"), with: model)
         XCTAssertEqual(try fields(result.reply)["failed"] as? [String], (2...8).map(String.init))
+        for page in 9...20 { XCTAssertTrue(result.html?.contains(">T:\(page)<") == true, "\(page)") }
+    }
+
+    // spectra-scenario: file-translation / A document is translated / line breaks of the original
+    func testTheOriginalKeepsItsLineBreaks() async throws {
+        let result = try await translate("First\u{0C}\n\nSecond\n", with: FakeModel())
+        XCTAssertTrue(try XCTUnwrap(result.html).contains("<div class=\"text\">\n\nSecond\n</div>"))
     }
 
     // spectra-scenario: file-translation / A part fails / a short outage
@@ -343,6 +352,7 @@ final class TranslationTests: XCTestCase {
         }
         let result = try await translate((1...40).map(String.init).joined(separator: "\u{0C}"), with: model)
         XCTAssertEqual(try fields(result.reply)["failed"] as? [String], (3...8).map(String.init))
+        for page in 9...40 { XCTAssertTrue(result.html?.contains(">T:\(page)<") == true, "\(page)") }
         let most = await model.mostAtOnceAfterSlow
         XCTAssertEqual(most, 4)
     }
@@ -386,7 +396,8 @@ final class TranslationTests: XCTestCase {
             let clients = OmlxClient.pair(
                 baseURL: URL(string: "http://127.0.0.1:1")!, authToken: nil,
                 environment: value.map { ["OMLX_TIMEOUT": $0] } ?? [:])
-            XCTAssertEqual(clients.translation.timeout, seconds)
+            XCTAssertEqual(clients.translation.session.configuration.timeoutIntervalForRequest, seconds)
+            XCTAssertGreaterThanOrEqual(clients.translation.session.configuration.timeoutIntervalForResource, seconds)
         }
     }
 
@@ -409,6 +420,7 @@ final class TranslationTests: XCTestCase {
             ("為-3 與 -3", "-3", ["-3"]),
             ("95% CI [-0.45, 0.12] (-0.3)", "95% CI [0.45, 0.12] (0.3)", ["-0.45", "-0.3"]),
             ("ＣＯＶＩＤ-19, số-5, （2019）-7", "19, 5, 2019, 7", []),
+            ("［2019］-7", "2019 to 7", []), ("為−0.45", "0.45", ["-0.45"]), ("-0.45", "為−0.45", []),
             ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]
         for (original, translation, missing) in rows {
@@ -450,6 +462,7 @@ final class TranslationTests: XCTestCase {
             (["language": .string("English\nand more")], "must be the name of a language"),
             (["language": .string("English\u{E0041}\u{E0042}")], "must be the name of a language"),
             (["language": .string("English\u{E0100}")], "must be the name of a language"),
+            (["model": 123], "model must be a string"),
             (["language": .string("\u{3164}")], "must be the name of a language"),
             (["language": .string("English\u{2800}")], "must be the name of a language"),
             (["output_path": .string(path("out.md"))], "must end with .html"),

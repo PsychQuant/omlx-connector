@@ -241,7 +241,7 @@ final class OmlxConnectorServer {
             Tool(
                 name: "local_translate",
                 description: """
-                    Translate a text file with a model running on this machine, and write an HTML \
+                    Translate a text file with a model on the oMLX server of the user, and write an HTML \
                     file with the original and the translation side by side. Works page by page, \
                     so it suits long documents, and takes minutes for one. It takes file paths only. \
                     For a confidential document, read neither file: text that you read has \
@@ -600,13 +600,17 @@ final class OmlxConnectorServer {
         guard files.output.lowercased().hasSuffix(".html") else {
             throw ToolError.invalidParameter("output_path must end with .html")
         }
-        let text = try TextFile.read(files.input)
-        let (parts, pages) = Translation.parts(of: text)
-        guard parts.count <= Translation.maxParts else {
-            throw ToolError.invalidParameter(
-                "input_path: \(parts.count) parts are too many for one call, at most \(Translation.maxParts). "
-                    + "Divide the file.")
+        // Not ignored: another model than the one that was asked for would get the text.
+        if let value = args["model"], !value.isNull, value.stringValue == nil {
+            throw ToolError.invalidParameter("model must be a string")
         }
+        let text = try TextFile.read(files.input)
+        let tooMany = ToolError.invalidParameter(
+            "input_path: more than \(Translation.maxParts) parts are too many for one call. Divide the file.")
+        // First the pages: 10 MB can hold 10 million empty ones.
+        guard text.utf8.lazy.filter({ $0 == 0x0C }).count <= Translation.maxParts else { throw tooMany }
+        let (parts, pages) = Translation.parts(of: text)
+        guard parts.count <= Translation.maxParts else { throw tooMany }
         let start = Date()
         let outcomes: [Translation.Outcome]
         let model: String
@@ -617,11 +621,11 @@ final class OmlxConnectorServer {
         } catch {
             throw withoutServerText(error)
         }
-        try TextFile.write(
-            Translation.page(
-                title: (files.input as NSString).lastPathComponent, language: language, model: model,
-                parts: parts, outcomes: outcomes, hasPages: pages != nil),
-            to: files.output)
+        let page = Translation.page(
+            title: (files.input as NSString).lastPathComponent, language: language, model: model,
+            parts: parts, outcomes: outcomes, hasPages: pages != nil)
+        try Task.checkCancellation()
+        try TextFile.write(page, to: files.output)
 
         func labels(where matches: (Translation.Outcome) -> Bool) -> [String] {
             zip(parts, outcomes).filter { matches($0.1) }.map(\.0.label)
