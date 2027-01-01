@@ -1,0 +1,119 @@
+## ADDED Requirements
+
+### Requirement: The key comes from OMLX_TOKEN or from oMLX
+
+The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not set or blank, it SHALL use `auth.api_key` from the settings of oMLX, but only when the host of the configured address is this machine and its port is `server.port` of those settings, or 8000 when they name none: another port can lead to an oMLX on another machine, which has another key. Settings that are missing or cannot be used SHALL count as no key. When `OMLX_TOKEN` contains a character outside the visible ASCII characters (`!` to `~`), the server SHALL stop at startup with exit status 2 and a message that names `OMLX_TOKEN`. The message SHALL NOT contain the value.
+
+#### Scenario: OMLX_TOKEN has a value
+
+- **WHEN** `OMLX_TOKEN` is set
+- **THEN** the server uses the value without the whitespace around it, and a blank value counts as not set
+
+##### Example: whitespace and blank values
+
+| OMLX_TOKEN | the key |
+|---|---|
+| not set | none of its own |
+| empty | none of its own |
+| two spaces and a line break | none of its own |
+| `secret` | `secret` |
+| a space, `secret` and a line break | `secret` |
+
+#### Scenario: OMLX_TOKEN is not set
+
+- **WHEN** `OMLX_TOKEN` is not set or blank
+- **THEN** the server uses the key of oMLX on this machine for its own address, and for no other
+
+##### Example: when the key of oMLX is used
+
+| configured address | the settings of oMLX | the key |
+|---|---|---|
+| `http://127.0.0.1:8000` | port 8000, key `from-file` | `from-file` |
+| `http://127.0.0.1:8001` | port 8000, key `from-file` | none |
+| `https://gpu.lan:8000` | port 8000, key `from-file` | none |
+| `http://127.0.0.1:8000` | no port, key `k` | `k` |
+| `http://127.0.0.1:8000` | port 9000, key `k` | none |
+| `http://127.0.0.1:8000` | no file, no key, an empty key, a key with a space, or not JSON | none |
+
+##### Example: the key reaches the request
+
+- **GIVEN** a server on 127.0.0.1 that records the requests, settings of oMLX with its port and the key `secret-7f3a`, and no `OMLX_TOKEN`
+- **WHEN** the program is started with `--ping`
+- **THEN** the request has the header `Authorization: Bearer secret-7f3a`, and the output does not contain the key
+
+#### Scenario: The value cannot be sent in a header
+
+- **WHEN** the value has a line break, a space or a letter such as `é` inside it
+- **THEN** the server does not start
+
+##### Example: the message does not show the value
+
+- **GIVEN** `OMLX_TOKEN` is `sec`, a line break and `ret`
+- **WHEN** the key is read
+- **THEN** the error message contains `OMLX_TOKEN`, and contains neither `sec` followed by a line break nor `ret`
+
+---
+
+##### Example: the program ends
+
+- **GIVEN** `OMLX_TOKEN` is `sec`, a line break and `ret`
+- **WHEN** the program is started
+- **THEN** it ends with exit status 2, sends no request, and its message contains `OMLX_TOKEN` and not `ret`
+
+#### Scenario: The program starts
+
+- **WHEN** the program is started with a usable `OMLX_TOKEN`
+- **THEN** its requests carry the key
+
+##### Example: the variable reaches the request
+
+- **GIVEN** a server on 127.0.0.1 that records the requests, and `OMLX_TOKEN` is `secret-7f3a`
+- **WHEN** the program is started with `--ping`
+- **THEN** the request has the header `Authorization: Bearer secret-7f3a`, and the output does not contain the key
+
+## MODIFIED Requirements
+
+### Requirement: A refused request says what to do
+
+When oMLX answers with status 401, the server SHALL report one of three causes and what to do about it, and SHALL NOT repeat the text of the server:
+
+- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX. When the configured address is on this machine, it adds that the user can let oMLX skip the check for programs on this machine; otherwise, that the key goes to another machine only over `https`;
+- the key was sent: the message says that oMLX refused it, where the key comes from, and to correct or remove `OMLX_TOKEN`;
+- there is a key, but it was held back because the request was redirected to another address: the message says so.
+
+#### Scenario: oMLX answers with 401
+
+- **WHEN** oMLX answers a request with status 401
+- **THEN** the error names `OMLX_TOKEN` and the cause
+
+##### Example: no key is set
+
+- **GIVEN** a server that answers with 401, and no key
+- **WHEN** the models are listed
+- **THEN** the error says that the server requires an API key and to set `OMLX_TOKEN`
+
+##### Example: the key is wrong
+
+- **GIVEN** a server that answers with 401, and the key `secret-7f3a`
+- **WHEN** the models are listed
+- **THEN** the error says that the server refused the key, and names `OMLX_TOKEN`
+
+##### Example: the redirect target wants a key
+
+- **GIVEN** a server that answers with a redirect to a second server on another port, which answers with 401, and a key
+- **WHEN** the models are listed
+- **THEN** the error says that `OMLX_TOKEN` was not sent, because the request was redirected to another address
+
+##### Example: no key for another machine
+
+- **GIVEN** a configured address on a host that is not this machine, a server there that answers with 401, and no key
+- **WHEN** the models are listed
+- **THEN** the error says to set `OMLX_TOKEN` and that the key goes to another machine only over `https`, and does not say that oMLX can skip the check
+
+## REMOVED Requirements
+
+### Requirement: The key comes from OMLX_TOKEN
+
+**Reason**: the key can now come from the settings of oMLX too. The new requirement has everything that this one said.
+
+**Migration**: none. `OMLX_TOKEN` still wins.

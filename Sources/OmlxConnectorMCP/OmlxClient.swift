@@ -247,8 +247,9 @@ enum OmlxError: LocalizedError {
                 """
         case .apiKeyRefused(let baseURL):
             return """
-                The oMLX server at \(baseURL) refused the API key in OMLX_TOKEN. Set OMLX_TOKEN \
-                to an API key of that server, then restart this server.
+                The oMLX server at \(baseURL) refused the API key. The key comes from OMLX_TOKEN \
+                or, when that is not set, from the settings of oMLX on this machine. Correct or \
+                remove OMLX_TOKEN, then restart this server.
                 """
         case .apiKeyHeldBack(let reason):
             return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"

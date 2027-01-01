@@ -405,9 +405,15 @@ If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
 
 ### oMLX with an API key
 
-Once an API key is set in oMLX, it refuses requests without one, and every tool fails until
-the MCP server has the key too. Put it in `OMLX_TOKEN`, in the environment that starts the
-server:
+Once an API key is set in oMLX, it refuses requests without one.
+
+**For an oMLX on this Mac there is nothing to set up.** When `OMLX_TOKEN` is not set, the MCP
+server reads the key from the settings of oMLX (`~/.omlx/settings.json`) when it starts. It uses
+that key only for an address on this machine with the port in those settings. Restart the program
+that starts the server after you changed the key in oMLX.
+
+For [an oMLX on another Mac](#using-an-omlx-on-another-mac-you-own), or to use another key, put it in
+`OMLX_TOKEN`, in the environment that starts the server:
 
 - **Claude Code**: export the variable in the shell that you start `claude` from. Or put it
   under `env` in `~/.claude/settings.json`: that works however Claude Code is started, but the
@@ -415,8 +421,7 @@ server:
 - **Codex**: add `env = { OMLX_TOKEN = "..." }` to the server in `~/.codex/config.toml`. The
   same caution applies.
 - **Claude Desktop**: the bundle has no field for the key yet
-  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). When oMLX runs on this Mac, use
-  the setting below.
+  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)).
 
 To keep the key out of files, store it in the macOS keychain once, and read it from there in
 your shell profile. The first command asks for the key:
@@ -430,7 +435,7 @@ Everything that Claude Code starts from that shell can read the variable. `omlx-
 it too and passes the key on the command line, where other programs can see it
 ([#8](https://github.com/PsychQuant/omlx-connector/issues/8)). With `OMLX_ALLOW_REMOTE=1` it also
 sends the key to the other machine over plain `http`, because `omlx launch` knows no other way.
-What follows is about the MCP server.
+It does not read the key from the settings of oMLX. What follows is about the MCP server.
 
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does

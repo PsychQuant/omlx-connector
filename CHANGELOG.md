@@ -5,6 +5,11 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 ## Unreleased
 
+### Added
+
+- The MCP server finds the API key of an oMLX on this Mac by itself: when `OMLX_TOKEN` is not set,
+  it reads the key from the settings of oMLX. `OMLX_TOKEN` still wins. (#76)
+
 ### Changed
 
 - A message that names the address of oMLX leaves out the user, the password and the path. (#48)

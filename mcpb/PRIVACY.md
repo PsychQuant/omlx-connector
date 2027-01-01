@@ -54,7 +54,8 @@ network provide. Only use it for a machine you control on a network you trust. T
 covers that host only: if it answers with a redirect, the redirect is followed to the same
 host, and refused to any other host. A redirect from `https` to `http` is refused as well.
 
-**The API key.** If oMLX requires a key and `OMLX_TOKEN` is set, the key is sent with each
+**The API key.** The key is the one in `OMLX_TOKEN`. When that is not set and oMLX runs on this
+machine, it is the one in the settings file of oMLX, which the server only reads. The key is sent with each
 request to the configured address, and nowhere else: a redirect to another address does not
 get it, and another machine gets it only over `https`, or through an SSH forward, which
 encrypts it. With a key and an `http` address on another machine, the server sends nothing at

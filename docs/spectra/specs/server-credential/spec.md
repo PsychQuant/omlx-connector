@@ -6,12 +6,15 @@ An oMLX server can require an API key. This capability describes how the MCP ser
 
 ### Terms
 
-- **The key** is the value of the environment variable `OMLX_TOKEN` without the whitespace around it. When nothing is left, there is no key.
+- **The key** is the value of the environment variable `OMLX_TOKEN` without the whitespace around it. When nothing is left, it is the key in the settings of oMLX, if that is allowed (see below), or there is none.
+- **The settings of oMLX** are the file `settings.json` in the folder that `OMLX_BASE_PATH` names, or else the one that the oMLX app wrote into `~/Library/Application Support/oMLX/base-path`, or else `~/.omlx`.
 - **The configured address** is the scheme, host and port of `OMLX_BASE_URL`, or `http://127.0.0.1:8000` when that is not set. A port that is not written is the usual one of the scheme.
 
 ### Limits
 
-- The key is an environment variable. Every program that the MCP client starts with the same environment can read it.
+- A key in an environment variable can be read by every program that the MCP client starts with the same environment. A key in the settings of oMLX can be read by every program of the user.
+- An SSH forward to another machine that uses the very port of oMLX on this machine cannot be told apart from it. Without `OMLX_TOKEN`, the other oMLX then gets the key of this one.
+- The key is read when the server starts. After a change in oMLX the server has to be started again.
 - The server does not check before the first request whether oMLX needs a key.
 
 ## Requirements

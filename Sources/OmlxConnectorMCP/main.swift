@@ -22,7 +22,7 @@ let baseURL: URL
 let authToken: String?
 do {
     baseURL = try OmlxConfig.resolveBaseURL()
-    authToken = try OmlxConfig.resolveAuthToken()
+    authToken = try OmlxConfig.authToken(for: baseURL)
 } catch {
     FileHandle.standardError.write(
         Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
