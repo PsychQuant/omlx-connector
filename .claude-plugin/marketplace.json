@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "omlx-connector",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "description": "Connect oMLX to Claude Code — run the agent itself on a local model, or delegate files that Claude must not read",
       "author": {
         "name": "Che Cheng"
