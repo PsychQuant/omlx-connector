@@ -119,13 +119,17 @@ VERIFY_OUTPUT=$(bash "$LIB_DIR/verify-download.sh" \
 
 # Ask the binary what it is rather than trusting the tag it came from.
 chmod +x "$SCRATCH/$BINARY_NAME" || give_up "could not make the download executable"
-ACTUAL_VERSION=$("$SCRATCH/$BINARY_NAME" --version 2>/dev/null | awk '{print $NF}')
+REPORTED=$("$SCRATCH/$BINARY_NAME" --version 2>/dev/null)
+ACTUAL_VERSION=${REPORTED##* }
+# The signature says who built it, not what it is: our other program passes as well.
+[[ "$REPORTED" == "$BINARY_NAME ${DESIRED_VERSION:-$ACTUAL_VERSION}" ]] \
+    || give_up "release v${DESIRED_VERSION:-latest} holds '${REPORTED:-a program that does not answer}' under this name"
 
 # Same filesystem, so this is atomic — the binary is never half-written. Every step is
 # checked: writing the marker after a failed move is how "the marker lies about what is
 # installed" happened in the first place.
 mv "$SCRATCH/$BINARY_NAME" "$BINARY" || give_up "could not install to $BINARY"
-FINAL_VERSION="${ACTUAL_VERSION:-${DESIRED_VERSION:-unknown}}"
+FINAL_VERSION="$ACTUAL_VERSION"
 echo "$FINAL_VERSION" > "$VERSION_FILE" \
     || say "warning: installed v$FINAL_VERSION but could not write $VERSION_FILE (next session will re-check)"
 

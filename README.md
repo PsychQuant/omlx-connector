@@ -165,8 +165,8 @@ machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
 $ OMLX_URL=http://api.example.com:8000 omlx-claude
 omlx-claude: Refusing to run a session against non-loopback host 'api.example.com'.
 This command exists so that content stays on this machine, and the address resolved
-here is asserted into ANTHROPIC_BASE_URL at a higher precedence than anything else —
-so the whole session, and the API token, would go there.
+here is asserted into ANTHROPIC_BASE_URL above every settings file you write — so the
+whole session, and the API token, would go there.
 ```
 
 This is enforced in code rather than promised in documentation, because a privacy
@@ -283,12 +283,11 @@ a command to be typed into, so a launcher inside the bundle would be weight nobo
 could reach. If you installed that way and are looking for `omlx-claude`, nothing is
 broken — take it from the release assets instead.
 
-`~/bin` must be on your `PATH` for the command to be found. The plugin's hook checks
-and tells you if it is not; installed-but-unreachable otherwise reads as a failed
-install.
+`~/bin` must be on your `PATH` for the command to be found. When the plugin has just
+installed the command, it tells you if it is not.
 
 > `bin/claude-local` is the former name of this command. It still forwards, prints a
-> deprecation notice, and **is removed in 0.4.0**.
+> deprecation notice, and **is removed in 0.5.0**.
 
 The model must have a context window of **at least 48K** — Claude Code refuses
 smaller ones outright, which rules out some otherwise capable models (`Qwen3-32B` is
@@ -402,9 +401,11 @@ security add-generic-password -s omlx-api-key -a "$USER" -w
 export OMLX_TOKEN="$(security find-generic-password -s omlx-api-key -a "$USER" -w)"
 ```
 
-Everything that Claude Code starts from that shell can read the variable. `bin/claude-local`
-reads it too and passes the key on the command line, where other programs can see it
-([#8](https://github.com/PsychQuant/omlx-connector/issues/8)).
+Everything that Claude Code starts from that shell can read the variable. `omlx-claude` reads
+it too and passes the key on the command line, where other programs can see it
+([#8](https://github.com/PsychQuant/omlx-connector/issues/8)). With `OMLX_ALLOW_REMOTE=1` it also
+sends the key to the other machine over plain `http`, because `omlx launch` knows no other way.
+What follows is about the MCP server.
 
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does

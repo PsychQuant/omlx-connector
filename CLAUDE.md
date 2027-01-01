@@ -70,10 +70,9 @@ The settings override splits deliberately in two, and the split is the interesti
 part. Keys we can determine independently are re-asserted through `--settings` (a
 CLI argument, so it outranks the user's `settings.json` — that is the whole
 mechanism against [#2715](https://github.com/jundot/omlx/issues/2715)). **It does not
-outrank managed/MDM policy settings**, which sit above command-line arguments; on a
-managed Mac #2715 is not worked around and the loopback gate will have verified an address
-the session does not use. The managed files are read by `LaunchSettings.loadManagedSettings` and reported by
-`managedConflicts`, **separately from every other scope** — merging them made the promise
+outrank managed/MDM policy settings**, which sit above command-line arguments. So
+`LaunchSettings.managedGate` refuses a policy that could move the session and names the other
+keys it sets. Managed settings are read **separately from every other scope** — merging them made the promise
 unkeepable, because a merged key cannot be attributed and `ANTHROPIC_BASE_URL` is one we
 normally win. Any text claiming `--settings` "outranks everything" is wrong; five such
 claims had to be corrected at once, and the warning they described did not exist for a
@@ -81,6 +80,12 @@ further round after that.) Keys whose
 values depend on which model oMLX ends up serving are **reported, not guessed**: see
 `LaunchSettings.modelDependentKeys`. Moving one from the second list to the first
 means reimplementing oMLX's model selection, which is the fork above.
+
+**A forwarded `--settings` has to be complete.** It replaces ours, and whatever it leaves out
+Claude Code takes from its other settings. Two rounds of review each found a place that the
+launcher did not read (the project's files, then `CLAUDE_CONFIG_DIR` and the root of the
+repository), so it stopped looking: `forwardedSettingsVerdict` refuses settings that do not set
+the address, the provider switches and the proxy exemption. Do not go back to reading more files.
 
 There is now a third category, added by #11: keys we set **on the operator's behalf** —
 defaults that are right because a local model is driving, which the operator can take back
@@ -266,7 +271,7 @@ plugin/bin/                         distribution — one download path, two call
   fetch-release-binary.sh           resolve → download → verify → atomic install
   verify-download.sh                checksum + Developer ID requirement; refuses on either
   omlx-connector-wrapper.sh         MCP server entry: delegates, then execs
-plugin/hooks/session-start.sh       usage-1 entry: delegates, then reports PATH state
+plugin/hooks/session-start.sh       usage-1 entry: delegates, tells the user what changed
 ```
 
 **Neither caller downloads anything itself.** They pass a binary name to
@@ -452,7 +457,7 @@ It is **not** part of `make test`, and the separation is structural rather than 
 subdirectory cannot join the hermetic run by accident. Making that glob recursive would
 silently undo it and give `make test` a live-server dependency.
 
-**Nor whether the delegated work is any good.** Not one of the 143 tests in `Tests/`
+**Nor whether the delegated work is any good.** None of the tests in `Tests/`
 sends anything to a real model — `StubClient` fakes the client where one is needed at all,
 and most of the suite (launcher settings, loopback classification, version ordering) needs
 no client. An earlier draft of this paragraph said "every test uses `StubClient`", which is

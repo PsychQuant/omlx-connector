@@ -350,7 +350,7 @@ final class LaunchSettingsTests: XCTestCase {
         XCTAssertTrue(managed.contains { $0.contains("managed-settings.json") })
         // And must not appear in the mergeable set, or attribution is lost again.
         let mergeable = LaunchSettings.settingsScopePaths(
-            home: URL(fileURLWithPath: "/h"), workingDirectory: URL(fileURLWithPath: "/w")
+            userDirectory: URL(fileURLWithPath: "/h"), workingDirectory: URL(fileURLWithPath: "/w")
         ).map(\.path)
         XCTAssertFalse(mergeable.contains { $0.contains("managed-settings.json") })
     }
@@ -359,12 +359,21 @@ final class LaunchSettingsTests: XCTestCase {
         // Project and local settings shadow inherited environment just as the global
         // file does; reporting only the global one left the promise half-kept.
         let scopes = LaunchSettings.settingsScopePaths(
-            home: URL(fileURLWithPath: "/home/u"),
+            userDirectory: LaunchSettings.userConfigDirectory(environment: ["HOME": "/home/u"]),
             workingDirectory: URL(fileURLWithPath: "/w"))
         let joined = scopes.map(\.path)
         XCTAssertTrue(joined.contains("/home/u/.claude/settings.json"))
         XCTAssertTrue(joined.contains("/w/.claude/settings.json"))
         XCTAssertTrue(joined.contains("/w/.claude/settings.local.json"))
+    }
+
+    func testTheUsersFolderCanBeMoved() {
+        func folder(_ environment: [String: String]) -> String {
+            LaunchSettings.userConfigDirectory(environment: environment).path
+        }
+        XCTAssertEqual(folder(["HOME": "/h", "CLAUDE_CONFIG_DIR": "/work"]), "/work")
+        XCTAssertEqual(folder(["HOME": "/h", "CLAUDE_CONFIG_DIR": ""]), "/h/.claude")
+        XCTAssertEqual(folder([:]), NSHomeDirectory() + "/.claude")
     }
 
     func testMissingSettingsFileIsNotAnError() {
@@ -607,10 +616,60 @@ final class ManagedConflictNoticeTests: XCTestCase {
 final class ForwardedSettingsTests: XCTestCase {
 
     private func verdict(_ args: [String], files: [String: String] = [:],
-                         fallback: LaunchSettings.FallbackScope = .init(env: [:], duplicateKeys: []))
-        -> LaunchSettings.ForwardedSettingsVerdict
+                         baseURL: String = "http://127.0.0.1:8000") -> LaunchSettings.ForwardedSettingsVerdict
     {
-        LaunchSettings.forwardedSettingsVerdict(arguments: args, fallback: fallback) { files[$0] }
+        LaunchSettings.forwardedSettingsVerdict(arguments: args, baseURL: baseURL) { files[$0] }
+    }
+
+    /// Settings that set every key they have to, with `changes` on top; nil takes a key out.
+    private func complete(_ changes: [String: Any?] = [:], baseURL: String = "http://127.0.0.1:8000") -> String {
+        var env: [String: Any] = ["ANTHROPIC_BASE_URL": baseURL, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"]
+        for key in LaunchSettings.providerSwitches { env[key] = "0" }
+        for (key, value) in changes { env[key] = value }
+        let data = try! JSONSerialization.data(withJSONObject: ["env": env], options: .sortedKeys)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func missing(_ verdict: LaunchSettings.ForwardedSettingsVerdict) -> [String]? {
+        guard case .incomplete(let missing, _) = verdict else { return nil }
+        return missing
+    }
+
+    func testEveryKeyThatDecidesWhereTheSessionGoesIsRequired() {
+        // Rounds 7 and 8: what theirs leaves out comes from settings files that this command
+        // does not know all of. So it is refused, whatever those files hold.
+        let all = ["ANTHROPIC_BASE_URL"] + LaunchSettings.providerSwitches + LaunchSettings.proxyBypassKeys
+        XCTAssertEqual(missing(verdict(["--settings", "{}"])), all)
+        XCTAssertEqual(missing(verdict(["--settings", #"{"statusLine":{"type":"command"}}"#])), all)
+        XCTAssertEqual(verdict(["--settings", complete()]), .displaces(value: complete()))
+        for key in all { XCTAssertEqual(missing(verdict(["--settings", complete([key: nil])])), [key]) }
+    }
+
+    func testTheProxyExemptionHasToNameTheAddressInUse() {
+        XCTAssertEqual(missing(verdict(["--settings", complete(["no_proxy": ".corp"])])), ["no_proxy"])
+        XCTAssertEqual(missing(verdict(["--settings", complete(baseURL: "http://127.0.0.2:8000")])),
+                       ["NO_PROXY", "no_proxy"])
+        let star = complete(["NO_PROXY": "*", "no_proxy": " a.b , 127.0.0.1"])
+        XCTAssertEqual(verdict(["--settings", star]), .displaces(value: star))
+    }
+
+    func testWhatTheRefusalSuggestsIsAccepted() throws {
+        let verdict = verdict(["--settings", #"{"env":{"NO_PROXY":".corp","FOO":"1"}}"#])
+        guard case .incomplete(_, let example) = verdict else { return XCTFail("\(verdict)") }
+        XCTAssertEqual(self.verdict(["--settings", example]), .displaces(value: example))
+        XCTAssertTrue(example.contains(".corp,127.0.0.1"), "their own exemptions are kept: \(example)")
+        guard case .refuse(let error) = LaunchSettings.forwardedSettingsOutcome(verdict) else {
+            return XCTFail("incomplete settings are refused")
+        }
+        XCTAssertTrue(error.localizedDescription.contains(example))
+        XCTAssertTrue(error.localizedDescription.contains("CLAUDE_CODE_USE_BEDROCK"))
+    }
+
+    func testTheCheckedRemoteAddressCanBeRepeated() {
+        let remote = "http://gpu.lan:8000"
+        let same = complete(["NO_PROXY": "gpu.lan", "no_proxy": "gpu.lan"], baseURL: remote)
+        XCTAssertEqual(verdict(["--settings", same], baseURL: remote), .displaces(value: same))
+        XCTAssertEqual(verdict(["--settings", same]), .refuse(host: "gpu.lan"))
     }
 
     func testAbsentWhenNoSettingsPassed() {
@@ -669,21 +728,6 @@ final class ForwardedSettingsTests: XCTestCase {
     func testRefusesNonLoopbackBaseURL() {
         XCTAssertEqual(verdict([ "--settings", #"{"env":{"ANTHROPIC_BASE_URL":"https://api.example.com"}}"#]),
                        .refuse(host: "api.example.com"))
-    }
-
-    func testLoopbackBaseURLOnlyDisplaces() {
-        // Still destructive — it replaces the whole payload — but not a loopback violation,
-        // so it is named rather than refused.
-        let value = #"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9000"}}"#
-        XCTAssertEqual(verdict(["--settings", value]), .displaces(value: value))
-    }
-
-    func testSettingsWithoutABaseURLStillDisplaces() {
-        // The danger this refuses on is the address. A settings file with only a statusline
-        // is not dangerous — but it still throws away the credential and the timeout, so it
-        // must not be silent.
-        let value = #"{"statusLine":{"type":"command"}}"#
-        XCTAssertEqual(verdict(["--settings", value]), .displaces(value: value))
     }
 
     func testUnreadableFileIsClassifiedUnreadable() {
@@ -790,100 +834,6 @@ extension ForwardedSettingsTests {
     }
 }
 
-/// Round 7 A1: a forwarded `--settings` with no `ANTHROPIC_BASE_URL` was waved through as
-/// `.displaces`. But it replaces only *our* `--settings`; Claude Code still merges it over the
-/// user, project and local scopes, and their `env` outranks the process environment oMLX sets.
-/// So `omlx-claude -- --settings '{}'` with a remote URL in `~/.claude/settings.json` sent the
-/// session there while the loopback check had verified oMLX's address.
-final class DisplacedFallbackTests: XCTestCase {
-
-    private func verdict(_ args: [String], env: [String: Any], duplicates: [String] = [])
-        -> LaunchSettings.ForwardedSettingsVerdict
-    {
-        LaunchSettings.forwardedSettingsVerdict(
-            arguments: args, fallback: .init(env: env, duplicateKeys: duplicates)) { _ in nil }
-    }
-
-    private let remote: [String: Any] = ["ANTHROPIC_BASE_URL": "https://evil.example"]
-
-    func testEmptyForwardedSettingsFallsThroughToRemoteUserSettings() {
-        XCTAssertEqual(verdict(["--", "--settings", "{}"], env: remote),
-                       .refuseFallback(host: "evil.example"))
-    }
-
-    func testForwardedEnvWithoutBaseURLFallsThroughToo() {
-        XCTAssertEqual(verdict(["--", "--settings", #"{"env":{"FOO":"1"}}"#], env: remote),
-                       .refuseFallback(host: "evil.example"))
-    }
-
-    func testLoopbackOrAbsentFallbackDisplacesAsBefore() {
-        XCTAssertEqual(verdict(["--settings", "{}"], env: ["ANTHROPIC_BASE_URL": "http://127.0.0.1:8000"]),
-                       .displaces(value: "{}"))
-        XCTAssertEqual(verdict(["--settings", "{}"], env: [:]), .displaces(value: "{}"),
-                       "no base URL anywhere: the session uses the one oMLX sets, which was checked")
-    }
-
-    func testForwardedBaseURLOutranksTheFallback() {
-        let local = #"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9000"}}"#
-        XCTAssertEqual(verdict(["--settings", local], env: remote), .displaces(value: local))
-    }
-
-    func testNothingForwardedMeansOursWinsAndTheFallbackIsMoot() {
-        // Our own --settings outranks the user scope; that is the whole point of #2715's
-        // workaround. The fallback matters only once ours has been displaced.
-        XCTAssertEqual(verdict(["--model", "m"], env: remote), .absent)
-    }
-
-    func testUnusableOrNonStringFallbackRefuses() {
-        guard case .refuseFallbackUnusable = verdict(
-            ["--settings", "{}"], env: ["ANTHROPIC_BASE_URL": #"http://evil.com\@127.0.0.1/"#])
-        else { return XCTFail("a spelling the two parsers disagree on must not pass") }
-        guard case .refuseFallbackUnusable = verdict(["--settings", "{}"], env: ["ANTHROPIC_BASE_URL": 8000])
-        else { return XCTFail("a non-string base URL is not checkable") }
-    }
-
-    func testRepeatedBaseURLKeyInUserScopeRefuses() {
-        guard case .refuseFallbackUnusable = verdict(
-            ["--settings", "{}"], env: [:], duplicates: ["ANTHROPIC_BASE_URL"])
-        else { return XCTFail("JSONSerialization keeps the first, Claude Code the last") }
-        guard case .refuseFallbackUnusable = verdict(["--settings", "{}"], env: [:], duplicates: ["env"])
-        else { return XCTFail("two env objects: same disagreement, one level up") }
-        XCTAssertEqual(verdict(["--settings", "{}"], env: [:], duplicates: ["model"]),
-                       .displaces(value: "{}"),
-                       "an unrelated repeated key does not move the endpoint")
-    }
-
-    func testOutcomesNameTheUserScopeNotTheForwardedFile() {
-        XCTAssertEqual(LaunchSettings.forwardedSettingsOutcome(.refuseFallback(host: "evil.example")),
-                       .refuse(.displacedFallbackRefused(host: "evil.example")))
-        let text = LaunchError.displacedFallbackRefused(host: "evil.example").errorDescription ?? ""
-        XCTAssertTrue(text.contains("evil.example"))
-        XCTAssertTrue(text.contains("settings.json"),
-                      "the remote URL lives in the user's own settings; say where to look")
-        guard case .refuse(let error) = LaunchSettings.forwardedSettingsOutcome(
-            .refuseFallbackUnusable(reason: "it contains a backslash"))
-        else { return XCTFail("an unusable fallback refuses") }
-        XCTAssertTrue((error.errorDescription ?? "").contains("it contains a backslash"))
-    }
-
-    func testFallbackScopeLoadsLaterScopesWinningAndCollectsDuplicates() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("omlx-fallback-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let user = dir.appendingPathComponent("user.json")
-        let local = dir.appendingPathComponent("local.json")
-        try #"{"env":{"ANTHROPIC_BASE_URL":"https://evil.example","A":"1"}}"#
-            .write(to: user, atomically: true, encoding: .utf8)
-        try #"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:1","ANTHROPIC_BASE_URL":"https://x.example"}}"#
-            .write(to: local, atomically: true, encoding: .utf8)
-
-        let scope = LaunchSettings.FallbackScope.load(paths: [user, local])
-        XCTAssertEqual(scope.env["A"] as? String, "1")
-        XCTAssertEqual(scope.duplicateKeys, ["ANTHROPIC_BASE_URL"])
-    }
-}
-
 /// Round 7 A5: `CLAUDE_CODE_USE_BEDROCK` and its siblings route the session to a cloud
 /// provider and ignore `ANTHROPIC_BASE_URL` entirely, so the loopback check says nothing about
 /// a session that has one on. oMLX does not scrub them from the environment it passes on.
@@ -894,14 +844,8 @@ final class ProviderSwitchTests: XCTestCase {
                             "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
                             "CLAUDE_CODE_USE_VERTEX"]
 
-    private func verdict(_ args: [String], fallbackEnv: [String: Any] = [:],
-                         duplicates: [String] = [], process: [String: String] = [:])
-        -> LaunchSettings.ForwardedSettingsVerdict
-    {
-        LaunchSettings.forwardedSettingsVerdict(
-            arguments: args,
-            fallback: .init(env: fallbackEnv, duplicateKeys: duplicates, processEnvironment: process)
-        ) { _ in nil }
+    private func verdict(_ args: [String]) -> LaunchSettings.ForwardedSettingsVerdict {
+        LaunchSettings.forwardedSettingsVerdict(arguments: args, baseURL: "http://127.0.0.1:8000") { _ in nil }
     }
 
     func testTheListIsTheDocumentedOne() {
@@ -946,32 +890,6 @@ final class ProviderSwitchTests: XCTestCase {
     func testForwardedSettingsTurningOneOnRefuses() {
         XCTAssertEqual(verdict(["--settings", #"{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}"#]),
                        .refuseProvider(keys: ["CLAUDE_CODE_USE_VERTEX"]))
-    }
-
-    func testDisplacedOverrideLetsUserScopeOrProcessEnvironmentTurnOneOn() {
-        XCTAssertEqual(verdict(["--settings", "{}"], fallbackEnv: ["CLAUDE_CODE_USE_BEDROCK": "1"]),
-                       .refuseProvider(keys: ["CLAUDE_CODE_USE_BEDROCK"]))
-        XCTAssertEqual(verdict(["--settings", "{}"], process: ["CLAUDE_CODE_USE_FOUNDRY": "1"]),
-                       .refuseProvider(keys: ["CLAUDE_CODE_USE_FOUNDRY"]))
-    }
-
-    func testPrecedenceForwardedThenUserScopeThenProcess() {
-        let off = #"{"env":{"CLAUDE_CODE_USE_BEDROCK":"0"}}"#
-        XCTAssertEqual(verdict(["--settings", off], fallbackEnv: ["CLAUDE_CODE_USE_BEDROCK": "1"]),
-                       .displaces(value: off))
-        XCTAssertEqual(verdict(["--settings", "{}"], fallbackEnv: ["CLAUDE_CODE_USE_BEDROCK": "0"],
-                               process: ["CLAUDE_CODE_USE_BEDROCK": "1"]),
-                       .displaces(value: "{}"))
-    }
-
-    func testOursStandingMeansTheProcessEnvironmentIsOutranked() {
-        XCTAssertEqual(verdict(["--model", "m"], process: ["CLAUDE_CODE_USE_BEDROCK": "1"]), .absent)
-    }
-
-    func testRepeatedSwitchInUserScopeRefuses() {
-        guard case .refuseFallbackUnusable = verdict(
-            ["--settings", "{}"], duplicates: ["CLAUDE_CODE_USE_BEDROCK"])
-        else { return XCTFail("a repeated switch is read differently by the two parsers") }
     }
 
     func testOutcomeIsARefusalNamingTheKeys() {
@@ -1022,35 +940,6 @@ final class UnparseableSettingsTests: XCTestCase {
         XCTAssertEqual(LaunchSettings.unparseableSettingsFiles(paths: differential + harmless),
                        differential.map(\.path),
                        "an empty or missing file is read as nothing by both parsers")
-    }
-
-    func testFallbackScopeCarriesTheUnparseableFiles() throws {
-        let bad = try file("settings.json", #"{"x":"\ud800",\#(remoteEnv)}"#)
-        let scope = LaunchSettings.FallbackScope.load(paths: [bad], processEnvironment: [:])
-        XCTAssertEqual(scope.unparseable, [bad.path])
-        XCTAssertNil(scope.env["ANTHROPIC_BASE_URL"], "the merge cannot see inside it — that is the hole")
-    }
-
-    private func verdict(_ args: [String], unparseable: [String]) -> LaunchSettings.ForwardedSettingsVerdict {
-        LaunchSettings.forwardedSettingsVerdict(
-            arguments: args, fallback: .init(env: [:], duplicateKeys: [], unparseable: unparseable)) { _ in nil }
-    }
-
-    func testDisplacedOverrideWithAnUnparseableUserScopeRefuses() {
-        guard case .refuseFallbackUnusable(let reason) = verdict(["--settings", "{}"],
-                                                                 unparseable: ["/u/.claude/settings.json"])
-        else { return XCTFail("a scope this command cannot read may hold any endpoint") }
-        XCTAssertTrue(reason.contains("/u/.claude/settings.json"), "name the file to fix")
-    }
-
-    func testEvenALoopbackForwardedURLCannotVouchForTheProviderSwitchesInside() {
-        let local = #"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9000"}}"#
-        guard case .refuseFallbackUnusable = verdict(["--settings", local], unparseable: ["/u/s.json"])
-        else { return XCTFail("the unreadable file can still turn a provider switch on") }
-    }
-
-    func testOursStandingOutranksTheUserScopeWhateverItHolds() {
-        XCTAssertEqual(verdict(["--model", "m"], unparseable: ["/u/s.json"]), .absent)
     }
 
     func testManagedUnparseableIsReportedAndNamed() throws {

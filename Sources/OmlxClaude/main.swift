@@ -86,7 +86,10 @@ case .newerThanVerified(let notice), .unreadable(let notice):
 // whether the server answers. That also makes it checkable by hand without a running oMLX,
 // which matters more than usual: nothing in this file has a unit test, and a mutation here
 // leaves the whole suite green.
+//
+// A --settings of their own replaces ours, and then this launch turns nothing off.
 if !LaunchSettings.autoModeOptIn(),
+    LaunchSettings.forwardedSettingsValue(arguments: forwarded) == nil,
     LaunchSettings.deliberateAutoModeRequested(arguments: forwarded)
 {
     note(
@@ -157,60 +160,20 @@ do {
     fail(LaunchError.serverUnreachable(url: probeURL))
 }
 
+// Managed policy outranks --settings, so it is judged on its own and before anything else.
+switch LaunchSettings.managedGate(baseURL: probeURL) {
+case .failure(let error): fail(error)
+case .success(let notice?): note("\(LauncherIdentity.name): \(notice)")
+case .success(nil): break
+}
+
 // Keys we decline to assert — those whose values depend on oMLX's model selection,
 // plus the credential when the operator did not supply one. Name them instead of
 // pretending we control them.
-// Managed policy outranks --settings, so a key set there is one we lose outright. It is
-// read separately from everything else: merged into the other scopes it could not be
-// attributed, and a key like ANTHROPIC_BASE_URL is one we normally win.
-let managedSettings = LaunchSettings.loadManagedSettings()
-
-// Before judging what the managed scope says, make sure all of it was read. The loader skips a
-// file it cannot parse, and Claude Code's parser accepts inputs this one rejects; judging the
-// rest would vouch for a policy whose base URL was never seen.
-let managedUnparseable = LaunchSettings.unparseableSettingsFiles(paths: LaunchSettings.managedScopePaths())
-    + LaunchSettings.unreadableManagedPreferences()
-if !managedUnparseable.isEmpty {
-    fail(LaunchError.managedSettingsUncheckable(reason: """
-        \(managedUnparseable.joined(separator: ", ")) could not be parsed here, though Claude \
-        Code's parser may accept it
-        """))
-}
-let managedDuplicates = LaunchSettings.managedDuplicateKeys()
-if !managedDuplicates.isEmpty {
-    fail(LaunchError.managedSettingsUncheckable(reason: """
-        a managed settings file repeats \(managedDuplicates.joined(separator: ", ")), and this \
-        command keeps the first value while Claude Code keeps the last
-        """))
-}
-
-// A managed ANTHROPIC_BASE_URL outranks ours, so if it points off this machine the loopback
-// check above described an address the session will not use. We cannot override the policy;
-// we can decline to launch into it. Warning and continuing — which is what this did — left
-// the invariant broken with a notice on top.
-switch LaunchSettings.managedBaseURLVerdict(managedSettings: managedSettings) {
-case .proceed:
-    break
-case .refuse(let host):
-    fail(LaunchError.managedBaseURLRefused(host: host))
-case .refuseUnusable(let reason):
-    fail(LaunchError.managedBaseURLUnusable(reason: reason))
-}
-let managedProviders = LaunchSettings.managedProviderSwitchesOn(managedSettings: managedSettings)
-if !managedProviders.isEmpty {
-    fail(LaunchError.managedProviderRefused(keys: managedProviders))
-}
-let managed = LaunchSettings.managedConflicts(
-    managedSettings: managedSettings, autoModeOptIn: LaunchSettings.autoModeOptIn())
-if !managed.isEmpty {
-    // The wording lives in LaunchSettings so it can be tested: since #11 this list can name
-    // keys that have nothing to do with the address, and the sentence about addresses has to
-    // stop appearing for those.
-    note("\(LauncherIdentity.name): \(LaunchSettings.managedConflictNotice(keys: managed))")
-}
-
+let userSettings = LaunchSettings.loadUserSettings()
+let userEnv = userSettings["env"] as? [String: Any] ?? [:]
 let conflicts = LaunchSettings.unwinnableConflicts(
-    userSettings: LaunchSettings.loadUserSettings(), authToken: authToken)
+    userSettings: userSettings, authToken: authToken)
 if !conflicts.isEmpty {
     note(
         """
@@ -226,7 +189,7 @@ let settings: String
 do {
     settings = try LaunchSettings.settingsJSON(
         baseURL: probeURL, authToken: authToken,
-        userEnv: LaunchSettings.loadUserSettings()["env"] as? [String: Any] ?? [:],
+        userEnv: userEnv,
         crossSession: ProbeTarget.flagPresent("--cross-session", in: forwarded))
 } catch {
     fail(error)
@@ -234,11 +197,10 @@ do {
 
 // A --settings the operator passed lands AFTER ours, and Claude Code reads only the last
 // one — measured, not assumed (see ForwardedSettingsVerdict). So theirs does not merge with
-// ours, it replaces it whole. Refuse when it carries a non-loopback address, because the
-// loopback check above would then have verified an address the session never uses; name it
-// otherwise, because silently losing the override is what #10 was filed about.
+// ours, it replaces it whole. Refuse unless it keeps the session where the check above looked;
+// name it otherwise, because silently losing the override is what #10 was filed about.
 switch LaunchSettings.forwardedSettingsOutcome(
-    LaunchSettings.forwardedSettingsVerdict(arguments: forwarded, fallback: .load()))
+    LaunchSettings.forwardedSettingsVerdict(arguments: forwarded, baseURL: probeURL))
 {
 case .silent:
     break
@@ -247,6 +209,11 @@ case .notice(let text):
 case .refuse(let error):
     fail(error)
 }
+
+// oMLX makes requests of its own before it starts Claude Code, with the key.
+let bypass = LaunchSettings.loopbackBypass(
+    baseURL: probeURL, inherited: LaunchSettings.inheritedEnv(userEnv: userEnv))
+for key in LaunchSettings.proxyBypassKeys { setenv(key, bypass, 1) }
 
 // exec, not spawn: this process should disappear, leaving Claude Code owning the
 // terminal, the signals and the exit status.

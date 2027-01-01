@@ -22,11 +22,67 @@ import Foundation
 /// what this launch asserts. `--help` says so.
 extension LaunchSettings {
 
+    /// Everything the launch decides about managed settings: why it must not go ahead, or what
+    /// to tell the user, if anything. They outrank the `--settings` this command passes, so a
+    /// policy that would move the session is declined, not warned about.
+    static func managedGate(
+        baseURL: String,
+        autoModeOptIn: Bool = autoModeOptIn(),
+        paths: [URL] = managedScopePaths(),
+        preferencePaths: [URL] = managedPreferencePaths()
+    ) -> Result<String?, LaunchError> {
+        // First that all of it was read: the loader skips what it cannot parse, and Claude
+        // Code's parser accepts inputs that this one rejects.
+        let unparseable = unparseableSettingsFiles(paths: paths) + unreadableManagedPreferences(paths: preferencePaths)
+        if !unparseable.isEmpty {
+            return .failure(.managedSettingsUncheckable(reason: """
+                \(unparseable.joined(separator: ", ")) could not be parsed here, though Claude \
+                Code's parser may accept it
+                """))
+        }
+        let repeated = managedDuplicateKeys(paths: paths)
+        if !repeated.isEmpty {
+            return .failure(.managedSettingsUncheckable(reason: """
+                a managed settings file repeats \(repeated.joined(separator: ", ")), and this \
+                command keeps the first value while Claude Code keeps the last
+                """))
+        }
+        let settings = loadManagedSettings(paths: paths, preferencePaths: preferencePaths)
+        if settings["policyHelper"] != nil {
+            return .failure(.managedSettingsUncheckable(reason: """
+                they name a policyHelper, a program whose output Claude Code uses as more managed \
+                settings, and this command does not run it
+                """))
+        }
+
+        switch managedBaseURLVerdict(managedSettings: settings) {
+        case .proceed: break
+        case .refuse(let host): return .failure(.managedBaseURLRefused(host: host))
+        case .refuseUnusable(let reason): return .failure(.managedBaseURLUnusable(reason: reason))
+        }
+        let providers = managedProviderSwitchesOn(managedSettings: settings)
+        if !providers.isEmpty { return .failure(.managedProviderRefused(keys: providers)) }
+
+        let env = settings["env"] as? [String: Any] ?? [:]
+        let host = bareHost(ofURL: baseURL)
+        let uncovered = proxyBypassKeys.filter { env[$0] != nil && !bypassCovers(env[$0], host: host) }
+        if !uncovered.isEmpty { return .failure(.managedProxyRefused(keys: uncovered)) }
+
+        let conflicts = managedConflicts(managedSettings: settings, autoModeOptIn: autoModeOptIn)
+        return .success(conflicts.isEmpty ? nil : managedConflictNotice(keys: conflicts))
+    }
+
     static var managedDirectory: URL {
+        #if DEBUG
+            // For launcher.test.sh: the real folder belongs to root. Not in a release build.
+            if let folder = ProcessInfo.processInfo.environment["OMLX_CLAUDE_TEST_MANAGED_DIR"] {
+                return URL(fileURLWithPath: folder)
+            }
+        #endif
         #if os(macOS)
-            URL(fileURLWithPath: "/Library/Application Support/ClaudeCode")
+            return URL(fileURLWithPath: "/Library/Application Support/ClaudeCode")
         #else
-            URL(fileURLWithPath: "/etc/claude-code")
+            return URL(fileURLWithPath: "/etc/claude-code")
         #endif
     }
 

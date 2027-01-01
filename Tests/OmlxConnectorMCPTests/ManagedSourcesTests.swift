@@ -36,6 +36,44 @@ final class ManagedSourcesTests: XCTestCase {
         return url
     }
 
+    private func gate(_ text: String, prefs: [URL] = [], baseURL: String = "http://127.0.0.1:8000") throws
+        -> Result<String?, LaunchError>
+    {
+        try json("managed-settings.json", text)
+        return LaunchSettings.managedGate(
+            baseURL: baseURL, autoModeOptIn: false,
+            paths: LaunchSettings.managedScopePaths(directory: dir), preferencePaths: prefs)
+    }
+
+    func testTheGateRefusesEveryPolicyThatCanMoveTheSession() throws {
+        XCTAssertEqual(try gate("{}"), .success(nil))
+        XCTAssertEqual(try gate(#"{"env":{"ANTHROPIC_BASE_URL":"https://gw.corp"}}"#),
+                       .failure(.managedBaseURLRefused(host: "gw.corp")))
+        XCTAssertEqual(try gate(#"{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}"#),
+                       .failure(.managedProviderRefused(keys: ["CLAUDE_CODE_USE_VERTEX"])))
+        for text in [#"{"policyHelper":{"path":"/x"}}"#, #"{"n":1e400}"#, #"{"env":{},"env":{}}"#] {
+            guard case .failure(.managedSettingsUncheckable) = try gate(text) else {
+                XCTFail("\(text) cannot be vouched for"); continue
+            }
+        }
+        guard case .success(let notice?) = try gate(#"{"env":{"API_TIMEOUT_MS":"1"}}"#) else {
+            return XCTFail("a key that cannot move the session is named")
+        }
+        XCTAssertTrue(notice.contains("API_TIMEOUT_MS"))
+    }
+
+    func testAManagedProxyExemptionHasToCoverTheServer() throws {
+        // Round 8: managed settings win over the exemption that this launch sets.
+        XCTAssertEqual(try gate(#"{"env":{"HTTP_PROXY":"http://p:1","NO_PROXY":".corp","no_proxy":".corp"}}"#),
+                       .failure(.managedProxyRefused(keys: ["NO_PROXY", "no_proxy"])))
+        XCTAssertEqual(try gate(#"{"env":{"HTTP_PROXY":"http://p:1","NO_PROXY":"localhost, 127.0.0.1"}}"#), .success(nil))
+        XCTAssertEqual(try gate(#"{"env":{"HTTP_PROXY":"http://p:1"}}"#), .success(nil), "ours stands then")
+        XCTAssertEqual(try gate(#"{"env":{"NO_PROXY":"127.0.0.1"}}"#, baseURL: "http://[::1]:8000"),
+                       .failure(.managedProxyRefused(keys: ["NO_PROXY"])))
+        let profile = try plist("p.plist", ["env": ["no_proxy": "10.0.0.0/8"]])
+        XCTAssertEqual(try gate("{}", prefs: [profile]), .failure(.managedProxyRefused(keys: ["no_proxy"])))
+    }
+
     private func load(prefs: [URL] = []) -> [String: Any] {
         LaunchSettings.loadManagedSettings(
             paths: LaunchSettings.managedScopePaths(directory: dir), preferencePaths: prefs)

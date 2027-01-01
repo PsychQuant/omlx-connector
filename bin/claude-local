@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Deprecated. Renamed to `omlx-claude` in 0.3.0.
+# Deprecated. Renamed to `omlx-claude` in 0.4.0.
 #
 # This shim exists because the old name is already sitting in people's ~/bin —
 # the README used to tell them to copy it there by hand — and scripts may call
-# it. It forwards everything and will be REMOVED IN 0.4.0.
+# it. It forwards everything and will be REMOVED IN 0.5.0.
 #
 # The replacement is not a rename of this file. `omlx-claude` is a compiled
 # command shipped as a release asset and installed by the plugin, and it fixes
@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-echo "claude-local: deprecated — renamed to 'omlx-claude'. This shim is removed in 0.4.0." >&2
+echo "claude-local: deprecated — renamed to 'omlx-claude'. This shim is removed in 0.5.0." >&2
 
 if command -v omlx-claude >/dev/null 2>&1; then
     exec omlx-claude "$@"

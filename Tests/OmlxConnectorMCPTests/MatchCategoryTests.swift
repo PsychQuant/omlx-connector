@@ -27,12 +27,35 @@ final class MatchCategoryTests: XCTestCase {
         XCTAssertEqual(match("bug report", ["bug", "bug report"]), "bug report")
     }
 
+    func testALabelInsideALongerOneIsNamedOnlyWhenItStandsAlone() {
+        // Round 8: each of these came back as the rejected label, with `matched: true`.
+        XCTAssertNil(match("The answer is valid. It is not invalid.", ["valid", "invalid"]))
+        XCTAssertNil(match("It is a bug, not a bug report", ["bug", "bug report"]))
+        XCTAssertNil(match("相關，不是不相關", ["相關", "不相關"]))
+        XCTAssertEqual(match("This one is invalid, I think", ["valid", "invalid"]), "invalid")
+        XCTAssertEqual(match("It is a Bug Report, I think", ["bug", "bug report"]), "bug report")
+        XCTAssertEqual(match("判斷為不相關", ["相關", "不相關"]), "不相關")
+    }
+
+    func testTheClosestSpellingWins() {
+        XCTAssertEqual(match("!", ["?", "!"]), "!")
+        XCTAssertEqual(match("bug!", ["bug", "bug!"]), "bug!")
+        XCTAssertEqual(match("Bug", ["bug", "Bug"]), "Bug")
+        XCTAssertEqual(match("Category: Bug", ["bug", "Bug"]), "Bug")
+        XCTAssertEqual(match("Category: bug", ["bug", "bug"]), "bug")
+        XCTAssertNil(match("...", ["?", "!"]))
+    }
+
     func testScriptsWithoutSpacesStillMatchInsideAPhrase() {
         XCTAssertEqual(match("分類是錯誤回報。", ["錯誤回報", "功能請求"]), "錯誤回報")
         XCTAssertEqual(match("這是bug沒錯", ["bug", "feature"]), "bug")
+        XCTAssertEqual(match("이것은 버그입니다", ["버그", "기능"]), "버그", "Korean adds its endings to the word")
     }
 
     func testALabelThatEndsInASymbolMatches() {
         XCTAssertEqual(match("The answer is C++", ["C++", "Rust"]), "C++")
+        XCTAssertEqual(match("It is C++17 code", ["C++", "Rust"]), "C++", "a symbol does not join words")
+        XCTAssertEqual(match("use x.NET here", [".NET", "Rust"]), ".NET")
+        XCTAssertEqual(match("I would say BUG here", ["bug", "feature"]), "bug")
     }
 }

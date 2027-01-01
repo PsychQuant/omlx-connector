@@ -38,10 +38,13 @@ enum LauncherIdentity {
           --api-key    oMLX server API key
           --opus / --sonnet / --haiku        per-tier model overrides
           --cross-session                    see `omlx launch --help`
+          --tools-profile                    see `omlx launch --help`
 
         oMLX matches flags with argparse, which also accepts unambiguous prefixes —
         so an abbreviation of one of the names above is absorbed too, rather than
-        forwarded. Spell Claude Code's flags in full.
+        forwarded. Spell Claude Code's flags in full. One of them is a prefix of oMLX's
+        --tools-profile even then: put --tools after a `--`, as in
+        `\(name) --model m -- --tools Read`.
 
         WHAT OMLX ADDS ON ITS OWN
         `--disallowedTools LSP` is injected unless you pass your own
@@ -64,7 +67,8 @@ enum LauncherIdentity {
                        credentials are refused — omlx launch could not use them.
           OMLX_TOKEN   Auth token for the oMLX server. --api-key outranks it. With
                        neither, no credential is asserted and oMLX's own configured
-                       key is left in force.
+                       key is left in force. With OMLX_ALLOW_REMOTE=1 the key goes to
+                       the other machine over plain http, as `omlx launch` sends it.
           OMLX_ALLOW_REMOTE
                        Set to exactly 1 to permit a non-loopback server. See below.
           OMLX_ALLOW_AUTO_MODE
@@ -87,8 +91,7 @@ enum LauncherIdentity {
 
         Two limits worth stating plainly. Managed (MDM/policy) settings outrank
         --settings, so a policy that leaves auto mode on wins and is only named here. And
-        a --settings of your own is parsed after ours, so this asserts auto mode off — it
-        does not guarantee it stays off (issue #10).
+        a --settings of your own replaces ours, this key included; see below.
 
         THE LOOPBACK GATE
         A non-loopback address — from any of the sources above — is refused unless
@@ -103,24 +106,29 @@ enum LauncherIdentity {
         One scope beats --settings: managed (MDM / policy) settings, which this command
         cannot override. It refuses to launch when policy sets ANTHROPIC_BASE_URL off
         this machine, turns on a cloud provider switch (CLAUDE_CODE_USE_BEDROCK and its
-        siblings, which this launch otherwise asserts off), or cannot be read the way
-        Claude Code reads it. Other keys policy sets are named at launch. Read here:
+        siblings, which this launch otherwise asserts off), sets a NO_PROXY without the
+        server's address, names a policyHelper, or cannot be read the way Claude Code
+        reads it. Other keys policy sets are named at launch. Read here:
         managed-settings.json, managed-settings.d/*.json and the com.anthropic.claudecode
         MDM profile. Not readable here: server-managed settings from the claude.ai
         console — Claude Code's documentation says it skips them when ANTHROPIC_BASE_URL
         points somewhere other than Anthropic's API, as this launch's does.
 
+        Not checked: how Claude Code is signed in. An organisation can have its users sign
+        in to a gateway or a provider of its own, and this has not been tried with such an
+        account. If yours does, check where a session goes before you rely on this command.
+
         IF YOU PASS YOUR OWN --settings
         Claude Code reads only the LAST one and discards the rest — it does not merge
         them. Yours is forwarded after this launch's, so yours replaces the whole
         override, not just the keys it names: the base URL, the credential, the
-        timeout, disableAutoMode, all of it. This launch says so when it sees one. It
-        refuses outright when the session would then leave this machine: yours sets a
-        non-loopback ANTHROPIC_BASE_URL or turns on a provider switch, or yours is silent
-        and your own Claude Code settings (or, for the switches, the environment) do —
-        or any of these cannot be read the way Claude Code reads them. Otherwise the
-        loopback check would have verified an address the session never uses. To keep
-        both, merge this launch's keys into the file you pass. See issue #10.
+        timeout, disableAutoMode, all of it. This launch says so when it sees one.
+
+        Yours therefore has to set, in "env", every key that decides where the session
+        goes: ANTHROPIC_BASE_URL on this machine, each provider switch to "0", and NO_PROXY
+        and no_proxy with the server's address. If one is missing, this launch refuses and
+        prints what to add. Claude Code would otherwise take it from your other settings,
+        where it can name another machine. See issue #10.
 
         ON CLAUDE_CODE_DISABLE_1M_CONTEXT
         This launch sets it, and you should not read that as bounding your context.

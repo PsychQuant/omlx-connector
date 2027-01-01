@@ -50,5 +50,30 @@ fresh; expect "a first install is reported"                install on  "installe
        expect "a failed update keeps the old one quietly"  fail    on  nothing
 fresh; expect "a first install off the PATH says so"       install off "not on your PATH"
        expect "and says it only once"                      current off nothing
+
+# The real downloader, with stand-ins for the network and for the signature check.
+cp "$ROOT/plugin/bin/fetch-release-binary.sh" "$WORK/plugin/bin/"
+echo 'exit 0' > "$WORK/plugin/bin/verify-download.sh"
+mkdir -p "$WORK/net"
+cat > "$WORK/net/curl" <<'STUB'
+#!/bin/bash
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+if [ -n "${out:-}" ]; then printf '#!/bin/sh\necho "%s"\n' "$ANSWER" > "$out"; else
+    for f in omlx-claude omlx-claude.sha256; do echo "\"browser_download_url\": \"https://x/$f\""; done; fi
+STUB
+chmod +x "$WORK/net/curl"
+# download <name> <what the program answers to --version> <installed: yes|no>
+download() {
+    fresh
+    env -i HOME="$WORK/home" PATH="$WORK/net:/usr/bin:/bin" ANSWER="$2" \
+        bash "$WORK/plugin/bin/fetch-release-binary.sh" omlx-claude 9.9.9 > /dev/null 2> "$WORK/err"
+    local installed=no; [ -x "$WORK/home/bin/omlx-claude" ] && installed=yes
+    if [ "$installed" = "$3" ]; then PASSED=$((PASSED + 1)); else
+        FAILED=$((FAILED + 1)); echo "  FAIL — $1: $(cat "$WORK/err")"; fi
+}
+download "the program that was asked for is installed" "omlx-claude 9.9.9" yes
+download "our other program is refused" "OmlxConnectorMCP 9.9.9" no
+download "another version is refused" "omlx-claude 9.9.8" no
+
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 7 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 10 ]

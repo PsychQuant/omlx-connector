@@ -444,46 +444,55 @@ final class OmlxConnectorServer {
     static func matchCategory(_ raw: String, in categories: [String]) -> String? {
         let decoration = CharacterSet.whitespacesAndNewlines.union(
             CharacterSet(charactersIn: ".。!！?？,，、:：;；\"'“”‘’`*_~「」『』（）()〔〕[]【】《》〈〉{}"))
-        func norm(_ s: String) -> String {
-            s.trimmingCharacters(in: decoration).lowercased()
+        let reply = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The closest reading first, so that "bug!" is not taken for "bug" when both are offered.
+        let readings: [(String) -> String] = [
+            { $0 }, { $0.trimmingCharacters(in: decoration) }, { $0.trimmingCharacters(in: decoration).lowercased() },
+        ]
+        for reading in readings where !reading(reply).isEmpty {
+            if let exact = categories.first(where: { reading($0) == reading(reply) }) { return exact }
         }
-        let reply = norm(raw)
-        if let exact = categories.first(where: { norm($0) == reply }) { return exact }
 
-        // A label counts only as a whole word: "I cannot say" does not name the label "no".
-        // Scripts without spaces between words have no such boundary, so there the label only
-        // has to occur.
-        let contained = categories.filter { containsWholeLabel($0, in: raw) }
-        let distinct = contained.filter { candidate in
-            !contained.contains { other in
-                other != candidate && other.localizedCaseInsensitiveContains(candidate)
+        // A label counts only as a whole word: "I cannot say" does not name the label "no". And
+        // it counts only where it is not part of a longer label: "bug report" does not name "bug",
+        // and "valid, not invalid" names both of its labels.
+        let found = categories.map { (label: $0, places: placesOfWholeLabel($0, in: raw)) }
+        let named = found.filter { candidate in
+            candidate.places.contains { place in
+                !found.contains { $0.places.contains { $0 != place && $0.contains(place.lowerBound) && $0.upperBound >= place.upperBound } }
             }
+        }.map(\.label)
+        if Set(named.map { $0.lowercased() }).count == 1 {
+            return named.first { raw.contains($0) } ?? named[0]  // the same label in two spellings
         }
-        return distinct.count == 1 ? distinct[0] : nil
+        return nil
     }
 
-    private static func containsWholeLabel(_ label: String, in text: String) -> Bool {
+    private static func placesOfWholeLabel(_ label: String, in text: String) -> [Range<String.Index>] {
         func joinsWords(_ character: Character?) -> Bool {
             guard let character, character.isLetter || character.isNumber else { return false }
-            // Han, kana, Thai, Lao, Khmer and Burmese are written without spaces.
+            // Han, kana, Thai, Lao, Khmer and Burmese are written without spaces, and Korean
+            // adds its endings to the word. There a label only has to occur, so a label of one
+            // character can be found inside another word.
             return !character.unicodeScalars.contains {
                 switch $0.value {
-                case 0x0E00...0x0EFF, 0x1000...0x109F, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x9FFF,
-                     0xF900...0xFAFF, 0x20000...0x3FFFF: return true
+                case 0x0E00...0x0EFF, 0x1000...0x109F, 0x1100...0x11FF, 0x1780...0x17FF, 0x3040...0x30FF,
+                     0x3130...0x318F, 0x3400...0x9FFF, 0xAC00...0xD7AF, 0xF900...0xFAFF, 0x20000...0x3FFFF: return true
                 default: return false
                 }
             }
         }
+        var places: [Range<String.Index>] = []
         var start = text.startIndex
         while let found = text.range(of: label, options: .caseInsensitive, range: start..<text.endIndex) {
             let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
             let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
             if !(joinsWords(before) && joinsWords(label.first)), !(joinsWords(after) && joinsWords(label.last)) {
-                return true
+                places.append(found)
             }
             start = text.index(after: found.lowerBound)
         }
-        return false
+        return places
     }
 
     private func handleClassify(_ args: [String: Value]) async throws -> String {

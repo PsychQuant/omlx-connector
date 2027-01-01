@@ -44,11 +44,12 @@ class Parser(argparse.ArgumentParser):
 # the one of a list marker at the start of a line (`1. `) ends nothing; runs like "?!" or "…"
 # count once.
 # What it does NOT know: abbreviations ("Dr. Chen" reads as two sentences), ellipses
-# used mid-clause, or a model that writes one enormous comma-spliced sentence. A check
+# used mid-clause, a missing space ("One.Two." reads as one), a line of running text that
+# happens to start with a number and a full stop, or a model that writes one enormous comma-spliced sentence. A check
 # whose failure modes are written down beats one that pretends to be exact.
 _TERMINATORS = ".!?。！？…"
 _JOINED = re.compile(r"\.[A-Za-z0-9]")
-_LIST_MARKER = re.compile(r"(?:^|\n)[ \t>*_]*(?:\d{1,3}|[A-Za-z])\.$")
+_LIST_MARKER = re.compile(r"[ \t>*_]*(?:\d{1,3}|[A-Za-z])\.")
 
 # Characters that can legitimately follow a sentence's own terminator: quotes, brackets,
 # markdown emphasis, whitespace. Anything left after stripping these is a real clause.
@@ -59,14 +60,17 @@ def sentence_count(text):
     n = 0
     i = 0
     end = 0  # where the last counted sentence ended
+    line = 0  # where the current line starts
     chars = text
     length = len(chars)
     while i < length:
         c = chars[i]
         if c not in _TERMINATORS:
             i += 1
+            if c == "\n":
+                line = i
             continue
-        if c == "." and (_JOINED.match(chars, i) or _LIST_MARKER.search(chars, 0, i + 1)):
+        if c == "." and (_JOINED.match(chars, i) or _LIST_MARKER.fullmatch(chars, line, i + 1)):
             i += 1
             continue
         n += 1

@@ -19,8 +19,8 @@ import OmlxConnectorCore
 /// loopback gate will have verified an address the session does not use. That population
 /// is not hypothetical: #2715's own trigger is "any gateway, proxy, or rate-limiting
 /// plugin", which is the fleet-managed setup most likely to also carry policy settings.
-/// So the managed paths are scanned and a conflict there is *named* — the one scope we
-/// genuinely cannot win is the one where silence is least acceptable.
+/// So the managed sources are read first (`managedGate`): a policy that would take the session
+/// off this machine is refused, and any other key it sets is named.
 ///
 /// ## Why not simply re-assert all of them
 ///
@@ -106,29 +106,44 @@ enum LaunchSettings {
         // The session is plaintext http to loopback. An HTTP(S)_PROXY from the shell or a
         // settings file would route it through the proxy — off the machine — unless loopback
         // is exempt. Both spellings, since clients disagree on which they read.
-        let host = (URLComponents(string: baseURL)?.host ?? "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        for key in ["NO_PROXY", "no_proxy"] {
-            env[key] = loopbackBypass(existing: inheritedEnv[key] as? String, host: host)
-        }
+        let bypass = loopbackBypass(baseURL: baseURL, inherited: inheritedEnv)
+        for key in proxyBypassKeys { env[key] = bypass }
 
         return env
     }
 
-    /// `existing` with loopback — and the host actually in use — added where missing.
-    static func loopbackBypass(existing: String?, host: String) -> String {
-        let present = Set((existing ?? "").split(separator: ",").map {
-            $0.trimmingCharacters(in: .whitespaces).lowercased()
-        })
-        var missing: [String] = []
-        for name in ["127.0.0.1", "localhost", "::1", host]
-        where !name.isEmpty && !present.contains(name.lowercased()) && !missing.contains(name) {
-            missing.append(name)
+    static let proxyBypassKeys = ["NO_PROXY", "no_proxy"]
+
+    /// One value for both spellings: what the user exempts already, with loopback and the host
+    /// in use added. Where both are set the lower-case one counts, as in curl and Claude Code.
+    /// A `*` exempts everything, and curl knows it only when it stands alone.
+    static func loopbackBypass(baseURL: String, inherited: [String: Any]) -> String {
+        let existing = ["no_proxy", "NO_PROXY"].compactMap { inherited[$0] as? String }
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let present = bypassEntries(existing)
+        if present.contains("*") { return "*" }
+        var all = existing.map { [$0] } ?? []
+        for name in ["127.0.0.1", "localhost", "::1", bareHost(ofURL: baseURL)]
+        where !name.isEmpty && !present.contains(name) && !all.contains(name) {
+            all.append(name)
         }
-        guard let existing, !existing.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return missing.joined(separator: ",")
-        }
-        return missing.isEmpty ? existing : existing + "," + missing.joined(separator: ",")
+        return all.joined(separator: ",")
+    }
+
+    /// Whether a `NO_PROXY` value surely exempts `host`. Only an exact entry or `*` counts:
+    /// clients disagree on ranges and suffixes.
+    static func bypassCovers(_ value: Any?, host: String) -> Bool {
+        let entries = bypassEntries(value as? String)
+        return entries.contains("*") || entries.contains(host)
+    }
+
+    private static func bypassEntries(_ value: String?) -> Set<String> {
+        Set((value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+    }
+
+    static func bareHost(ofURL url: String) -> String {
+        (URLComponents(string: url)?.host ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
     }
 
     /// Claude Code's provider switches, from its env-var documentation (checked 2027-01-01).
@@ -320,34 +335,30 @@ enum LaunchSettings {
     /// **Last one wins, and the earlier is discarded rather than merged.** Measured against
     /// Claude Code 2.1.252 with a nonexistent path as a marker for "this was consumed":
     /// `--settings '{}' --settings /nope.json` errors, `--settings /nope.json --settings '{}'`
-    /// does not. Since `main.swift` puts ours first and appends the operator's argv after,
-    /// theirs replaces the **entire** payload — base URL, credential, timeout, `disableAutoMode`,
-    /// all of it. That is not a merge conflict; it is a total substitution, and until #10
-    /// nothing detected it.
+    /// does not. `main.swift` puts ours first and the operator's argv after, so theirs replaces
+    /// the **entire** payload.
     ///
-    /// The consequence is why this refuses rather than only reporting: the loopback gate would
-    /// have verified an address the session then does not use.
+    /// For every key that theirs leaves out, Claude Code then asks its other settings. Rounds 7
+    /// and 8 tried to read those too, and each review found one more place: the project's files,
+    /// `CLAUDE_CONFIG_DIR`, the root of the repository. So this no longer looks. Theirs has to
+    /// set each key that decides where the session goes, and is refused when one is missing.
     enum ForwardedSettingsVerdict: Equatable {
         /// The operator passed none. Ours stands.
         case absent
-        /// Theirs replaces ours, and nothing in it fails the loopback policy.
+        /// Theirs replaces ours, and keeps the session at the address that was checked or on
+        /// this machine.
         case displaces(value: String)
-        /// Theirs carries a non-loopback `ANTHROPIC_BASE_URL`.
+        /// Theirs sets an `ANTHROPIC_BASE_URL` on another machine.
         case refuse(host: String)
-        /// Theirs carries something this launcher and Claude Code would read differently — a
-        /// base URL two URL parsers disagree on, or a key that appears twice.
+        /// Theirs holds something that this launcher and Claude Code would read differently: a
+        /// base URL that two URL parsers disagree on, or a key that appears twice.
         case refuseUnusable(reason: String)
-        /// Theirs names no base URL, so the session falls back to the user/project/local
-        /// settings — and those point off this machine (round 7 A1).
-        case refuseFallback(host: String)
-        /// As above, but the fallback value is one this command cannot check.
-        case refuseFallbackUnusable(reason: String)
-        /// With ours displaced, a provider switch ends up on — from theirs, the user scopes,
-        /// or the environment oMLX passes through (round 7 A5).
+        /// Theirs turns on a provider switch.
         case refuseProvider(keys: [String])
-        /// Theirs could not be read or parsed. Since round 8 this **refuses** (see
-        /// `forwardedSettingsOutcome`): the session's endpoint is then unknown and was never
-        /// checked. #10 originally reported it and launched; that was fail-open.
+        /// Theirs leaves out keys that decide where the session goes. `example` is JSON that
+        /// sets them.
+        case incomplete(missing: [String], example: String)
+        /// Theirs could not be read or parsed.
         case unreadable(value: String, reason: String)
     }
 
@@ -370,12 +381,10 @@ enum LaunchSettings {
             return .refuse(.forwardedSettingsRefused(host: host))
         case .refuseUnusable(let reason):
             return .refuse(.forwardedSettingsUnusable(reason: reason))
-        case .refuseFallback(let host):
-            return .refuse(.displacedFallbackRefused(host: host))
-        case .refuseFallbackUnusable(let reason):
-            return .refuse(.displacedFallbackUnusable(reason: reason))
         case .refuseProvider(let keys):
             return .refuse(.forwardedProviderRefused(keys: keys))
+        case .incomplete(let missing, let example):
+            return .refuse(.forwardedSettingsIncomplete(missing: missing, example: example))
         case .unreadable(let value, let reason):
             return .refuse(.forwardedSettingsUnreadable(value: displayValue(value), reason: reason))
         }
@@ -428,11 +437,10 @@ enum LaunchSettings {
         let authority = raw.dropFirst(schemeLength).prefix { $0 != "/" && $0 != "?" && $0 != "#" }
         if authority.contains("@") { return .unusable(reason: "it carries a user name or password") }
 
-        guard let host = URLComponents(string: raw)?.host, !host.isEmpty else {
+        guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
             return .unusable(reason: "no host could be read from it")
         }
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        return LoopbackPolicy.classify(bare) == .loopback ? .loopback : .notLoopback(host: bare)
+        return LoopbackPolicy.classify(host) == .loopback ? .loopback : .notLoopback(host: host)
     }
 
     /// Object keys that appear more than once in the same JSON object, decoded.
@@ -525,52 +533,11 @@ enum LaunchSettings {
         return found
     }
 
-    /// What the session falls back to once a forwarded `--settings` has displaced ours.
-    ///
-    /// A forwarded `--settings` replaces only *our* `--settings` (Claude Code reads the last
-    /// one). It is still merged over the user, project and local scopes, and their `env`
-    /// outranks the process environment — which is where oMLX puts its own, checked,
-    /// `ANTHROPIC_BASE_URL`. So when theirs names no base URL, these scopes decide.
-    struct FallbackScope {
-        /// Merged `env`, later scopes winning — the same merge `loadUserSettings` does.
-        let env: [String: Any]
-        /// Keys repeated within one object in any of these files.
-        let duplicateKeys: [String]
-        /// The environment oMLX hands on. It overwrites `ANTHROPIC_BASE_URL` there with its
-        /// own address, but passes the provider switches through as it found them.
-        let processEnvironment: [String: String]
-        /// Files in these scopes that `env` above could not see into (`unparseableSettingsFiles`).
-        let unparseable: [String]
-
-        init(env: [String: Any], duplicateKeys: [String],
-             processEnvironment: [String: String] = [:], unparseable: [String] = [])
-        {
-            self.env = env
-            self.duplicateKeys = duplicateKeys
-            self.processEnvironment = processEnvironment
-            self.unparseable = unparseable
-        }
-
-        static func load(
-            paths: [URL] = settingsScopePaths(),
-            processEnvironment: [String: String] = ProcessInfo.processInfo.environment
-        ) -> FallbackScope {
-            let env = loadUserSettings(paths: paths)["env"] as? [String: Any] ?? [:]
-            let duplicates = paths.flatMap { path -> [String] in
-                guard let text = try? String(contentsOf: path, encoding: .utf8) else { return [] }
-                return LaunchSettings.duplicateKeys(inJSON: text)
-            }
-            return FallbackScope(env: env, duplicateKeys: Array(Set(duplicates)).sorted(),
-                                 processEnvironment: processEnvironment,
-                                 unparseable: unparseableSettingsFiles(paths: paths))
-        }
-    }
-
-    /// Judge a forwarded `--settings`. `readFile` is injected so this stays testable without
-    /// touching the filesystem — the decision is the thing worth testing, not the I/O.
+    /// Judge a forwarded `--settings`. `baseURL` is the address this launch has checked.
+    /// `readFile` is injected so this stays testable without touching the filesystem.
     static func forwardedSettingsVerdict(
         arguments: [String],
-        fallback: FallbackScope,
+        baseURL: String,
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) -> ForwardedSettingsVerdict {
         guard let value = forwardedSettingsValue(arguments: arguments) else { return .absent }
@@ -594,83 +561,44 @@ enum LaunchSettings {
                 the first value while Claude Code keeps the last
                 """)
         }
-
         guard let data = text.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
             return .unreadable(value: value, reason: "not a JSON object")
         }
-
         let env = parsed["env"] as? [String: Any] ?? [:]
-        let addressVerdict = forwardedAddressVerdict(value: value, env: env, fallback: fallback)
-        guard case .displaces = addressVerdict else { return addressVerdict }
 
-        // With ours displaced, the user scopes are live, and one this command could not parse
-        // may hold a base URL or a provider switch it never saw. Even a loopback base URL in
-        // theirs does not settle it: a switch in the unread file would still win.
-        if !fallback.unparseable.isEmpty {
-            return .refuseFallbackUnusable(reason: """
-                \(fallback.unparseable.joined(separator: ", ")) could not be parsed here, though \
-                Claude Code's parser may accept it, so what it sets is unknown
-                """)
-        }
-
-        // The address is fine. The provider switches can still take the session elsewhere,
-        // and with ours displaced, each one resolves theirs → user scopes → environment.
-        let on = providerSwitches.filter { key in
-            let effective: Any? = env[key] ?? fallback.env[key] ?? fallback.processEnvironment[key]
-            return effective.map(providerSwitchIsOn) ?? false
-        }
-        return on.isEmpty ? addressVerdict : .refuseProvider(keys: on)
-    }
-
-    private static func forwardedAddressVerdict(
-        value: String, env: [String: Any], fallback: FallbackScope
-    ) -> ForwardedSettingsVerdict {
-        guard let rawValue = env["ANTHROPIC_BASE_URL"] else {
-            return fallbackVerdict(value: value, fallback: fallback)
-        }
-        guard let raw = rawValue as? String else {
-            return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL is not a string")
+        var address = baseURL
+        if let rawValue = env["ANTHROPIC_BASE_URL"] {
+            guard let raw = rawValue as? String else {
+                return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL is not a string")
+            }
+            switch judgeBaseURL(raw) {
+            case .loopback:
+                break
+            case .notLoopback(let host):
+                // With OMLX_ALLOW_REMOTE=1 the checked address can be another machine.
+                guard raw == baseURL else { return .refuse(host: host) }
+            case .unusable(let reason):
+                return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL cannot be checked: \(reason)")
+            }
+            address = raw
         }
 
-        switch judgeBaseURL(raw) {
-        case .loopback:
-            return .displaces(value: value)
-        case .notLoopback(let host):
-            return .refuse(host: host)
-        case .unusable(let reason):
-            return .refuseUnusable(reason: "its ANTHROPIC_BASE_URL cannot be checked: \(reason)")
-        }
-    }
+        let on = providerSwitches.filter { env[$0].map(providerSwitchIsOn) ?? false }
+        if !on.isEmpty { return .refuseProvider(keys: on) }
 
-    /// The verdict when a forwarded `--settings` names no base URL: the session then uses
-    /// whatever the fallback scopes set, or, if they set none, the address oMLX passes in the
-    /// environment — the one `ProbeTarget.resolveChecked` already gated.
-    private static func fallbackVerdict(value: String, fallback: FallbackScope) -> ForwardedSettingsVerdict {
-        // A repeated `env` or `ANTHROPIC_BASE_URL` means the merge above may hold the value
-        // JSONSerialization kept (the first) rather than the one Claude Code keeps (the last).
-        // The provider switches move it too. Other repeated keys cannot, and are not this
-        // check's business.
-        let moving = fallback.duplicateKeys.filter(endpointKeys.contains)
-        if !moving.isEmpty {
-            return .refuseFallbackUnusable(reason: """
-                they repeat the key \(moving.joined(separator: ", ")), and this command keeps the \
-                first value while Claude Code keeps the last
-                """)
+        let host = bareHost(ofURL: address)
+        let missing = (["ANTHROPIC_BASE_URL"] + providerSwitches).filter { env[$0] == nil }
+            + proxyBypassKeys.filter { !bypassCovers(env[$0], host: host) }
+        guard missing.isEmpty else {
+            let wanted = overrides(baseURL: address, authToken: .unknown, inheritedEnv: env)
+                .filter { missing.contains($0.key) }
+            let json = try? JSONSerialization.data(
+                withJSONObject: ["env": wanted], options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
+            return .incomplete(missing: missing, example: json.map { String(decoding: $0, as: UTF8.self) } ?? "")
         }
-        guard let rawValue = fallback.env["ANTHROPIC_BASE_URL"] else { return .displaces(value: value) }
-        guard let raw = rawValue as? String else {
-            return .refuseFallbackUnusable(reason: "their ANTHROPIC_BASE_URL is not a string")
-        }
-        switch judgeBaseURL(raw) {
-        case .loopback:
-            return .displaces(value: value)
-        case .notLoopback(let host):
-            return .refuseFallback(host: host)
-        case .unusable(let reason):
-            return .refuseFallbackUnusable(reason: "their ANTHROPIC_BASE_URL cannot be checked: \(reason)")
-        }
+        return .displaces(value: value)
     }
 
     /// What to say about a forwarded `--settings` that displaces ours. Text lives here rather
@@ -699,6 +627,13 @@ enum LaunchSettings {
         return (Array(env.keys) + payload.keys.filter { $0 != "env" }).sorted()
     }
 
+    /// What would apply without us: the user's settings outrank the process environment.
+    static func inheritedEnv(
+        environment: [String: String] = ProcessInfo.processInfo.environment, userEnv: [String: Any]
+    ) -> [String: Any] {
+        (environment as [String: Any]).merging(userEnv) { _, user in user }
+    }
+
     /// Everything the `--settings` argument asserts, `env` being one member of it.
     ///
     /// This used to *be* the `env` dictionary, and that shape was the defect behind #11:
@@ -716,12 +651,10 @@ enum LaunchSettings {
         userEnv: [String: Any] = [:],
         crossSession: Bool = false
     ) -> [String: Any] {
-        // What would apply without us: the user scopes outrank the process environment.
-        var inherited: [String: Any] = environment
-        inherited.merge(userEnv) { _, user in user }
         var payload: [String: Any] = [
             "env": overrides(baseURL: baseURL, authToken: authToken,
-                             crossSession: crossSession, inheritedEnv: inherited),
+                             crossSession: crossSession,
+                             inheritedEnv: inheritedEnv(environment: environment, userEnv: userEnv)),
             // oMLX 0.7.0 passes this only when the caller passes no --settings, and this
             // launch always passes one. Local prefill can outlast the plan classifier's
             // deadline, so planning keeps manual approval.
@@ -757,36 +690,31 @@ enum LaunchSettings {
         return text
     }
 
-    /// Every settings file that can shadow inherited environment, weakest first.
-    ///
-    /// Checking only the global file left the promise half-kept: project and local
-    /// settings shadow the launcher's environment exactly as the global one does, so a
-    /// conflict defined there produced no warning at all.
-    /// Scopes that `--settings` **beats**, ordered weakest to strongest. These can be
-    /// merged into one dictionary because the verdict for every key in them is the same:
-    /// we win it.
+    /// Claude Code's folder for the user's settings.
+    static func userConfigDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let directory = ProbeTarget.nonEmpty(environment["CLAUDE_CONFIG_DIR"]) {
+            return URL(fileURLWithPath: directory)
+        }
+        let home = ProbeTarget.nonEmpty(environment["HOME"]) ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home).appendingPathComponent(".claude")
+    }
+
+    /// Settings files that `--settings` **beats**, weakest first. They are read for two things
+    /// only: to name keys that outrank what oMLX passes, and to keep the user's `NO_PROXY`. So
+    /// this list does not have to be complete, and no check of the address may rest on it:
+    /// Claude Code also reads the root of the repository, for one.
     static func settingsScopePaths(
-        home: URL = URL(fileURLWithPath: NSHomeDirectory()),
+        userDirectory: URL = userConfigDirectory(),
         workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     ) -> [URL] {
         [
-            home.appendingPathComponent(".claude/settings.json"),
+            userDirectory.appendingPathComponent("settings.json"),
             workingDirectory.appendingPathComponent(".claude/settings.json"),
             workingDirectory.appendingPathComponent(".claude/settings.local.json"),
         ]
     }
-
-    /// The scope that beats `--settings`, kept **separate on purpose**.
-    ///
-    /// An earlier version appended these to the mergeable list, which made the promise
-    /// they were added for impossible to keep: once merged, a key cannot be attributed, so
-    /// `unwinnableConflicts` could not tell a user-scope `ANTHROPIC_BASE_URL` (which we
-    /// override successfully) from a managed one (which overrides us). Adding the key to
-    /// `reportableKeys` would then have warned every ordinary user about something that
-    /// works fine.
-    ///
-    /// The paths themselves, and how the files combine with the MDM profile, live in
-    /// `ManagedSources.swift`.
 
     /// Keys a managed policy sets that we cannot override — **including the ones we
     /// normally win**, which is the whole point of reading this scope separately.
@@ -945,8 +873,8 @@ enum LaunchError: LocalizedError, Equatable {
     case forwardedSettingsRefused(host: String)
     case forwardedSettingsUnusable(reason: String)
     case forwardedSettingsUnreadable(value: String, reason: String)
-    case displacedFallbackRefused(host: String)
-    case displacedFallbackUnusable(reason: String)
+    case forwardedSettingsIncomplete(missing: [String], example: String)
+    case managedProxyRefused(keys: [String])
     case managedProviderRefused(keys: [String])
     case managedSettingsUncheckable(reason: String)
     case forwardedProviderRefused(keys: [String])
@@ -986,8 +914,9 @@ enum LaunchError: LocalizedError, Equatable {
                 would leave for a machine you did not name — and the preflight would report
                 success against the machine you meant.
                 Write the address in its canonical form (for example 127.0.0.1, not
-                0127.0.0.1). OMLX_ALLOW_REMOTE does not apply here: it means "this other
-                machine is mine", which cannot be asserted about an address that names two.
+                0127.0.0.1), and a name with letters outside ASCII in its xn-- form.
+                OMLX_ALLOW_REMOTE does not apply here: it means "this other machine is mine",
+                which cannot be asserted about an address that names two.
                 """
         case .managedBaseURLRefused(let host):
             return """
@@ -1039,31 +968,26 @@ enum LaunchError: LocalizedError, Equatable {
                 """
         case .forwardedProviderRefused(let keys):
             return """
-                a --settings you passed replaces this launch's own, and with it gone \
-                \(keys.joined(separator: ", ")) ends up on — set in that file, in your Claude Code \
-                settings, or in the environment. That sends the session to a cloud provider and \
-                ignores ANTHROPIC_BASE_URL, so the loopback check this command ran says nothing \
-                about it. Refusing. Set the switch to "0" in the --settings you pass, or unset it.
+                a --settings you passed turns on \(keys.joined(separator: ", ")). That sends the \
+                session to a cloud provider and ignores ANTHROPIC_BASE_URL, so the local model \
+                would not be the one answering. Refusing. Set the switch to "0" in those settings.
                 """
-        case .displacedFallbackRefused(let host):
+        case .forwardedSettingsIncomplete(let missing, let example):
             return """
-                a --settings you passed replaces this launch's own and names no \
-                ANTHROPIC_BASE_URL, so the session takes the one in your Claude Code settings \
-                (~/.claude/settings.json, or .claude/settings.json / settings.local.json in this \
-                directory) — and that is '\(host)', which is not loopback. The loopback check \
-                this command ran covered oMLX's address, which the session would no longer use. \
-                Refusing rather than warning. Remove that ANTHROPIC_BASE_URL, or put a loopback \
-                one in the --settings you pass.
+                a --settings you passed replaces this launch's own, and it does not set \
+                \(missing.joined(separator: ", ")). Claude Code would take those from your other \
+                settings or the environment, where they can send the session to another machine, \
+                and this command does not check those places. Refusing. Add this to the "env" of \
+                the settings you pass:
+                \(example)
                 """
-        case .displacedFallbackUnusable(let reason):
-            // Worded without claiming what the forwarded file holds: this fires both when it
-            // names no base URL and when it names a loopback one but an unreadable user scope
-            // could still turn a provider switch on.
+        case .managedProxyRefused(let keys):
             return """
-                a --settings you passed replaces this launch's own, so for anything it does not \
-                set, your Claude Code settings decide again (~/.claude/settings.json, or \
-                .claude/settings.json / settings.local.json in this directory) — and those \
-                cannot be checked: \(reason). Refusing rather than launching unchecked.
+                Refusing to launch: managed (MDM/policy) settings on this Mac set \
+                \(keys.joined(separator: ", ")) without the address of the oMLX server in it. \
+                Managed settings outrank the --settings this command passes, so with a proxy set \
+                the session could go to the proxy instead of staying on this machine. Ask whoever \
+                manages this Mac to add 127.0.0.1 and localhost to that list.
                 """
         case .forwardedSettingsRefused(let host):
             return """

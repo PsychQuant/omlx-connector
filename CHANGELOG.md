@@ -9,8 +9,10 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 - `omlx-claude`: run Claude Code itself on a local model. It starts `omlx launch claude` and keeps
   your own Claude Code settings from sending the session somewhere else. The plugin installs it
-  at the start of a session. Checked against oMLX 0.8.10.dev2. (#2, #10, #11)
-- The server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
+  at the start of a session. If you pass a `--settings` of your own, it has to set the keys that
+  decide where the session goes; the command prints the missing ones. Checked against oMLX
+  0.8.10.dev2. (#2, #10, #11)
+- The MCP server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
   address in `OMLX_BASE_URL`, and to another machine only over `https`. Claude Desktop has no
   field for it yet. (#21)
 - `local_summarize`, `local_rewrite`, `local_classify` and `local_complete` accept the path of
@@ -25,7 +27,9 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 - `local_classify` matches a label only as a whole word, so a reply such as "I cannot say" no longer
   counts as the label "no". A reply that names two of your labels is `matched: false`, where the
   first one used to win. The `model` field of every tool reports the model that answered. (#1)
-- `bin/claude-local` only forwards to `omlx-claude` now, and is removed in 0.5.0. (#2)
+- `bin/claude-local` only forwards to `omlx-claude` now, and is removed in 0.5.0. So it needs
+  `omlx-claude` to be installed, an `OMLX_URL` on another machine needs `OMLX_ALLOW_REMOTE=1`,
+  `https` or a path in `OMLX_URL` is refused, and auto mode is off. (#2)
 - The descriptions no longer say that text passed to the tools stays on this machine. The cloud
   model that makes the call has already seen it. **If you used the tools for confidential text,
   that text was sent to the model that you talk to.** Use the file paths for it from now on. (#47)

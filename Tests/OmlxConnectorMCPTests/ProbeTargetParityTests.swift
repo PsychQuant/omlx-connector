@@ -118,6 +118,32 @@ final class ProbeTargetParityTests: XCTestCase {
 
     // MARK: OMLX_URL, which oMLX never reads
 
+    func testAnEmptyOMLXURLIsNoValue() {
+        XCTAssertEqual(url([], ["OMLX_URL": "", "OMLX_PORT": "8100"]), "http://127.0.0.1:8100")
+        XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: [], environment: ["OMLX_URL": ""]), [])
+    }
+
+    func testUnclearSpellingsInOMLXURLAreRefused() {
+        for host in ["127%2E0%2E0%2E1", "[127.0.0.1]"] {
+            guard case .failure(.ambiguousAddress) = resolve([], ["OMLX_URL": "http://\(host):8000"]) else {
+                XCTFail("\(host) must be refused, as in the MCP server (#35)"); continue
+            }
+        }
+        XCTAssertEqual(url([], ["OMLX_URL": "http://[::1]:8000"]), "http://[::1]:8000")
+    }
+
+    func testFilesAndFoldersThatPythonReadsDifferentlyAreNotJudged() {
+        for text in [#"{"server":{"port":9,}}"#, #"{"server":{"port":9},"x":[1, ]}"#, "\u{FEFF}{}"] {
+            guard case .uncheckable = ProbeTarget.parseOmlxServerFile(text, path: "s") else {
+                XCTFail("Python refuses \(text)"); continue
+            }
+        }
+        XCTAssertEqual(ProbeTarget.parseOmlxServerFile(#"{"x":"a,}\"b,]","server":{"port":9}}"#, path: "s"),
+                       .values(host: nil, port: 9))
+        XCTAssertNil(ProbeTarget.omlxSettingsPath(
+            environment: ["OMLX_BASE_PATH": "~root/x"], home: URL(fileURLWithPath: "/h"), bootstrap: nil))
+    }
+
     func testOmlxUrlIsTranslatedIntoFlagsOmlxLaunchWillRead() {
         let env = ["OMLX_URL": "http://127.0.0.1:8200"]
         XCTAssertEqual(ProbeTarget.omlxLaunchArguments(arguments: [], environment: env),
@@ -224,12 +250,12 @@ final class OmlxServerFileTests: XCTestCase {
     func testSettingsPathFollowsOmlxsBasePathOrder() {
         let home = URL(fileURLWithPath: "/Users/u")
         XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: ["OMLX_BASE_PATH": "/x"], home: home,
-                                                    bootstrap: "/y").path, "/x/settings.json")
+                                                    bootstrap: "/y")?.path, "/x/settings.json")
         XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: ["OMLX_BASE_PATH": ""], home: home,
-                                                    bootstrap: "  /y \n").path, "/y/settings.json")
-        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: [:], home: home, bootstrap: "~/z").path,
+                                                    bootstrap: "  /y \n")?.path, "/y/settings.json")
+        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: [:], home: home, bootstrap: "~/z")?.path,
                        "/Users/u/z/settings.json")
-        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: [:], home: home, bootstrap: nil).path,
+        XCTAssertEqual(ProbeTarget.omlxSettingsPath(environment: [:], home: home, bootstrap: nil)?.path,
                        "/Users/u/.omlx/settings.json")
     }
 }

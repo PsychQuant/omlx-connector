@@ -182,7 +182,8 @@ enum OmlxError: LocalizedError {
             return """
                 Refusing '\(host)': it is not written in canonical form, so this server and the \
                 system resolver could read it as different machines (0127.0.0.1, for one, is \
-                87.0.0.1 to the resolver). Spell the address canonically, such as 127.0.0.1. \
+                87.0.0.1 to the resolver). Spell the address canonically, such as 127.0.0.1, \
+                and a name with letters outside ASCII in its xn-- form. \
                 OMLX_ALLOW_REMOTE does not apply: it vouches for one machine, and this names two.
                 """
         case .serverUnreachable(let baseURL):

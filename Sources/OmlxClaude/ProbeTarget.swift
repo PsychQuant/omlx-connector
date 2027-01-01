@@ -212,9 +212,9 @@ enum ProbeTarget {
     static func omlxURLAddress(
         environment: [String: String]
     ) -> Result<(host: String, port: Int)?, LaunchError> {
-        guard let raw = environment["OMLX_URL"] else { return .success(nil) }
+        guard let raw = nonEmpty(environment["OMLX_URL"]) else { return .success(nil) }
         guard let parsed = URLComponents(string: raw), let scheme = parsed.scheme?.lowercased(),
-            let host = parsed.host, !host.isEmpty
+            let host = parsed.url.flatMap(LoopbackPolicy.writtenHost)
         else {
             // Silently falling back to the default would point us at a different server than
             // the operator asked for, which is the failure class this type exists to prevent.
@@ -234,6 +234,7 @@ enum ProbeTarget {
                 this carries more: \(raw)
                 """))
         }
+        guard LoopbackPolicy.classify(host) != .nonCanonical else { return .failure(.ambiguousAddress(host: host)) }
         let port = parsed.port ?? 80
         guard (1...65535).contains(port) else {
             return .failure(.unusableAddress(detail: "OMLX_URL's port must be 1-65535, got \(port)"))

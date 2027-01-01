@@ -49,9 +49,16 @@ final class PayloadParityTests: XCTestCase {
     }
 
     func testExistingNoProxyIsKeptAndOnlyTheMissingEntriesAdded() {
-        let e = env(inherited: ["NO_PROXY": "corp.internal, localhost", "no_proxy": "x.y"])
-        XCTAssertEqual(e["NO_PROXY"], "corp.internal, localhost,127.0.0.1,::1")
-        XCTAssertEqual(e["no_proxy"], "x.y,127.0.0.1,localhost,::1")
+        func both(_ inherited: [String: Any]) -> [String?] {
+            let e = env(inherited: inherited)
+            return [e["NO_PROXY"], e["no_proxy"]]
+        }
+        let extended = "corp.internal, localhost,127.0.0.1,::1"
+        XCTAssertEqual(both(["NO_PROXY": "corp.internal, localhost"]), [extended, extended],
+                       "one spelling must not hide what the other exempts")
+        XCTAssertEqual(both(["NO_PROXY": "a", "no_proxy": "b"]), Array(repeating: "b,127.0.0.1,localhost,::1", count: 2))
+        XCTAssertEqual(both(["NO_PROXY": "a", "no_proxy": " "]), Array(repeating: "a,127.0.0.1,localhost,::1", count: 2))
+        XCTAssertEqual(both(["NO_PROXY": "*"]), ["*", "*"], "curl knows the star only when it stands alone")
     }
 
     func testTheResolvedHostIsBypassedWhateverItIs() {

@@ -23,20 +23,22 @@ extension ProbeTarget {
     }
 
     /// Where oMLX looks: `OMLX_BASE_PATH`, then the macOS app's bootstrap file, then `~/.omlx`
-    /// (`settings.py` resolve_default_base_path).
-    static func omlxSettingsPath(environment: [String: String], home: URL, bootstrap: String?) -> URL {
-        func expand(_ raw: String) -> URL {
+    /// (`settings.py` resolve_default_base_path). Nil for `~name`, the folder of another user,
+    /// which Python looks up and this does not.
+    static func omlxSettingsPath(environment: [String: String], home: URL, bootstrap: String?) -> URL? {
+        func expand(_ raw: String) -> URL? {
             if raw == "~" { return home }
             if raw.hasPrefix("~/") { return home.appendingPathComponent(String(raw.dropFirst(2))) }
+            if raw.hasPrefix("~") { return nil }
             return URL(fileURLWithPath: raw)
         }
         // Python tests the variable for truthiness and does not strip it; the bootstrap file
         // is stripped.
         if let raw = environment["OMLX_BASE_PATH"], !raw.isEmpty {
-            return expand(raw).appendingPathComponent("settings.json")
+            return expand(raw)?.appendingPathComponent("settings.json")
         }
         if let raw = bootstrap?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return expand(raw).appendingPathComponent("settings.json")
+            return expand(raw)?.appendingPathComponent("settings.json")
         }
         return home.appendingPathComponent(".omlx/settings.json")
     }
@@ -50,7 +52,9 @@ extension ProbeTarget {
         let bootstrap = try? String(
             contentsOf: home.appendingPathComponent("Library/Application Support/oMLX/base-path"),
             encoding: .utf8)
-        let path = omlxSettingsPath(environment: environment, home: home, bootstrap: bootstrap)
+        guard let path = omlxSettingsPath(environment: environment, home: home, bootstrap: bootstrap) else {
+            return .uncheckable(path: "settings.json", reason: "oMLX's folder is given as ~name; write the full path")
+        }
 
         // oMLX logs an OSError and carries on with its defaults; so does this.
         guard let data = try? Data(contentsOf: path) else { return .absent }
@@ -68,6 +72,12 @@ extension ProbeTarget {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .absent }
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
             return uncheckable("it could not be parsed here, though Python's json may accept it")
+        }
+        // The other way round: these parse here and not in Python, where oMLX then uses its defaults.
+        let outsideStrings = text.replacingOccurrences(
+            of: #""(\\.|[^"\\])*""#, with: "0", options: .regularExpression)
+        if text.hasPrefix("\u{FEFF}") || outsideStrings.range(of: #",\s*[}\]]"#, options: .regularExpression) != nil {
+            return uncheckable("it has a byte order mark or a comma before a closing bracket, which Python refuses")
         }
         let addressKeys: Set<String> = ["server", "host", "bind_address", "port", "tls", "enabled"]
         let repeated = LaunchSettings.duplicateKeys(inJSON: text).filter(addressKeys.contains)
