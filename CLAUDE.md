@@ -1,3 +1,34 @@
+<!-- SPECTRA:START v1.5.0 -->
+
+# Spectra Instructions
+
+This project uses Spectra for Spec-Driven Development(SDD). Specs live in `docs/spectra/specs/`, change proposals in `docs/spectra/changes/`.
+
+## Skills
+
+Each `/spectra-*` skill carries its own trigger description; these are the groups:
+
+- Shape and plan → `/spectra-discuss`, `/spectra-propose`
+- Continue tasks for an identified change → `/spectra-apply`
+- Update requirements or plans for an identified change → `/spectra-ingest`
+- Quality gate → `/spectra-verify`, `/spectra-review`, `/spectra-analyze`, `/spectra-audit`, `/spectra-drift`, `/spectra-debug`
+- Finish → `/spectra-archive`, `/spectra-commit`
+
+Explicit skill invocation takes precedence. Apply existing authorization within its unchanged scope.
+
+## Workflow
+
+discuss? → propose → apply ⇄ ingest → verify / review → archive
+
+- `discuss` is optional — skip if requirements are clear
+- Requirements change mid-work? `ingest` → resume `apply`. When the user drafted the change in plan mode, that plan is the `ingest` source.
+
+## Parked Changes
+
+Changes can be parked（暫存）— temporarily moved out of `docs/spectra/changes/`. Parked changes won't appear in `spectra list` but can be found with `spectra list --parked`. To restore: `spectra unpark <name>`. The `/spectra-apply` and `/spectra-ingest` skills disclose parking and restore when the named operation is already explicitly requested; respect a known refusal, otherwise ask for missing authorization.
+
+<!-- SPECTRA:END -->
+
 # omlx-connector
 
 One module connecting [oMLX](https://github.com/jundot/omlx) to Claude Code, with
@@ -214,11 +245,14 @@ Sources/OmlxConnectorMCP/           usage 2 — Claude calls the local model
   Identity.swift                    binary name, MCP serverInfo.name, help text
   Server.swift                      tool definitions + handlers (dispatch is `internal`, tests assert coverage)
   OmlxClient.swift                  actor; single HTTP choke point; loopback enforcement
+  TextFile.swift                    reads the input file and creates the output file of a file call
   ResponseFormatting.swift          formatJSON / error sanitization / TrustedErrorMessage
 
 Sources/OmlxClaude/                 usage 1 — the local model is the agent
   main.swift                        preflight, staleness notice, exec into omlx launch
   LaunchSettings.swift              what the --settings override covers, and what it only reports
+  ManagedSources.swift              every managed (policy) source Claude Code reads
+  OmlxServerFile.swift              server address in oMLX's settings.json, read as Python reads it
   ProbeTarget.swift                 address + credential resolution, loopback gate, argparse-compatible flag scan
   Help.swift                        command name + help text
 
@@ -267,6 +301,15 @@ Conventions worth keeping:
   (notably `URLError`) is sanitized before display; system-generated strings are not
   trusted into logs.
 
+## What a file call may reply
+
+The caller is a cloud model. When a tool gets `input_path` and `output_path`, its reply and
+its errors must hold nothing of the content: not the result, not the reasoning, not a
+category, not the text of an error from oMLX, which can quote the request. The list of reply
+fields is closed, and `FileDelegationTests` fails when one is added. The spec is
+`docs/spectra/specs/file-delegation/`. Do not write in a description that text passed as a
+parameter stays on this machine: it does not.
+
 ## The loopback constraint
 
 `LoopbackPolicy` in `OmlxConnectorCore` refuses non-loopback hosts unless
@@ -274,71 +317,54 @@ Conventions worth keeping:
 premise is that content stays on the machine. Tests cover it, including that the opt-in
 accepts *only* `1` (so a stray `true` does not open the door).
 
-**It requires the address in canonical form.** Two rounds got this wrong in two
-different ways, and the second one is the instructive one.
+**This machine has three spellings: `127.x.x.x` as four plain decimal numbers, `localhost`,
+and `::1`.** The rule was got wrong twice before it became that short:
 
-`hasPrefix("127.")` was a text check, and RFC 1123 permits a DNS label to begin with a
-digit — so `127.evil.example` is an ordinary registrable name that satisfied it, and
-reviewers demonstrated it passing on both binaries.
+- `hasPrefix("127.")` was a text test, and a DNS label may begin with a digit, so
+  `127.evil.example` passed it.
+- The replacement parsed with `inet_pton`, and the doc here claimed that the whole class was
+  gone. BSD's `inet_pton` reads a leading zero as decimal while the resolver and Claude Code's
+  URL parser read it as octal, so `0127.13.37.42` passed as 127.13.37.42 and content went to
+  87.13.37.42.
 
-The replacement parsed with `inet_pton`, and the doc here then claimed the whole class was
-gone. **It was not.** BSD's `inet_pton` reads a leading-zero field as decimal while the
-resolver and Claude Code's URL parser read it as octal, so `0127.13.37.42` passed as
-127.13.37.42 and content went to 87.13.37.42. One spelling-sensitive parser for another —
-and the preflight made it worse, because URLSession agrees with `inet_pton` and reported
-success against the real local server on the way past.
-
-So the check is now: parse, print back with `inet_ntop`, require equality. Any spelling
-two parsers could read differently fails the round-trip, which is a property rather than a
-list of examples. `::1` is compared by bytes, not text, because `0:0:0:0:0:0:0:1` is a
-form people write and every parser agrees on — a strict text round-trip there would
-reintroduce the over-strictness the old string equality had.
+Anything two parsers could read differently is refused, and so are spellings of this machine
+that every parser agrees on (`0:0:0:0:0:0:0:1`, `::ffff:127.0.0.1`), because a short list is
+easier to keep right. The check looks at the host as the URL writes it
+(`LoopbackPolicy.writtenHost`), not at `URL.host`, which decodes percent signs (#35).
+`LoopbackSpellingTests` and `LoopbackGateTests` pin both directions.
 
 **Do not write "this removes the whole class" here again.** That sentence, added the round
-before the octal defect was found, is what made the octal defect hard to see: a reader
-checking whether spellings were handled found an assurance where a check should have been.
+before the octal defect was found, is what made the octal defect hard to see.
 
-DNS is deliberately not consulted: resolving the name would make the answer depend on a
-lookup that can differ between the check and the connection that follows. A name is not
-this machine unless it is the literal `localhost`.
+DNS is deliberately not consulted: the answer would depend on a lookup that can differ between
+the check and the connection that follows.
 
 **Ambiguous is not the same as remote, and the messages must not merge them.**
 `LoopbackPolicy.classify` returns `.loopback`, `.remote` or `.nonCanonical`, and
 `OMLX_ALLOW_REMOTE=1` covers only the second. The opt-in means "this other machine is mine",
-which nobody can assert about `0127.0.0.1` — they have not named one machine. Round 6 found
-the earlier message reporting the ambiguous case as *non-loopback* and offering the opt-in
-for it, so a user who followed the advice restored the octal bypass, with a green preflight
-against the machine they meant. The refusal was right; its explanation and its remedy were
-both wrong, which is worse than a plain refusal because it is a documented path back in.
+which nobody can assert about `0127.0.0.1`. An earlier message offered the opt-in for it, so a
+user who followed the advice restored the octal bypass.
 
-**Every entry point must go through it.** `OmlxConfig.resolveBaseURL` does, for the MCP
-server; `ProbeTarget.resolveChecked` does, for the launcher. Adding a third path that
-resolves an address without consulting the policy reopens the hole described next.
+**Every entry point must go through it**: `OmlxConfig.resolveBaseURL` for the MCP server,
+`ProbeTarget.resolveChecked` for the launcher. `omlx-claude` once shipped without the check,
+because the policy lived in the MCP target and a second entry point could not reach it. A test
+that uses a remote address as a *fixture* must opt in explicitly (`OMLX_ALLOW_REMOTE=1`), so
+that it cannot be read as a statement that remote addresses are acceptable.
 
-### It was already regressed once, and how that happened is worth keeping
+**A redirect is a second address.** `URLSession` resends a 307/308 body to wherever `Location`
+points. `RedirectGate`, the session's delegate in the MCP server, follows a redirect only where
+`OmlxConfig.permitsRedirect` allows; `RedirectEndToEndTests` exercises it against real sockets.
+The preflight of `omlx-claude` follows none (`NoRedirects`). Do not create a `URLSession`
+without one of the two.
 
-`omlx-claude` shipped without any loopback check. A grep for the policy over
-`Sources/OmlxClaude/` returned one line — a comment *mentioning* it. Four independent
-reviewers found this in a single pass; `OMLX_URL=https://external.example/api` resolved
-cleanly and would have been asserted into `ANTHROPIC_BASE_URL`, which outranks
-everything, taking the whole session and the bearer token with it.
+The API key (`OMLX_TOKEN`) follows a stricter rule than the text: it goes only to the scheme,
+host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
+and to another machine only over `https`. `RedirectGate` sets or removes the header on every
+redirect. No message may contain the key: text from the server goes through
+`sanitizeErrorMessage(_:hiding:)`, and a URL is shown with `displayAddress`. The spec is `docs/spectra/specs/server-credential/`,
+and `AuthTokenTests` covers it.
 
-Two things made it possible, and both are structural rather than careless:
-
-1. **The policy lived in the MCP target.** A second entry point could not reach it
-   without either moving it or copying it, and neither happened — so the invariant was
-   enforced in the half of the module that had always had it.
-2. **A fix for a different bug pinned the hole as correct.** An earlier round fixed
-   `OMLX_URL` losing its scheme, and the regression test it added asserted that
-   `https://server.example:8443/api` resolves. That is a true statement about URL
-   assembly and a false statement about policy, and it was sitting in the suite reading
-   like approval.
-
-The lesson for future work here: a test that uses a remote address as a *fixture* must
-opt in explicitly (`OMLX_ALLOW_REMOTE=1`), so that it cannot be mistaken for a statement
-that remote addresses are acceptable. `ProbeTargetResolveTests` does this deliberately.
-
-Any change touching address resolution should keep those tests passing without
+Any change touching config resolution should keep those tests passing without
 weakening them.
 
 ## Build and release
@@ -356,6 +382,16 @@ make release-signed               # build → sign → notarize → pack mcpb
 arm64 only, deliberately: oMLX requires Apple silicon, so an x86_64 slice could
 never reach a working server.
 
+`minos 14.0` in a binary does not mean that it starts on macOS 14: v0.3.0 required a library
+that only newer systems have, and the Mac that built it had the library (#41). Two things
+guard this now. `scripts/check-release-binary.sh` runs on both binaries before notarization and
+stops on any required library that is not on its list; confirm that macOS 14 has a library
+before you add it. The `older macOS` workflow starts both on macOS 15. GitHub has no macOS 14.
+
+`scripts/build-binary.sh` makes the binaries for both, so change link options there and not in
+`build-release.sh`. After a change to the check, run `scripts/tests/check-release-binary.test.sh`;
+it takes a few seconds and builds no Swift.
+
 After `release-signed`, publish with the **six** assets it names — both bare
 binaries, their `.sha256` files, the `.mcpb`, and that bundle's `.sha256`. The
 script prints the exact command. Every one of those is matched downstream by exact
@@ -368,12 +404,10 @@ in the archive, so the second costs no extra round-trip.
 
 ## Testing notes
 
-The suite is fast and self-contained: no oMLX, no off-box traffic, nothing to install. It is
-**not** literally network-free any more — `scripts/tests/stubs/fake-omlx.py` binds an
-ephemeral loopback port so the real client's response parsing can be exercised, which is the
-only way to test a call site rather than the function it calls. The socket is `127.0.0.1`
-only. Saying "hermetic — no network" after that change would be the message-shaped bug this
-file keeps producing. `StubClient` fakes
+The suite is fast and needs neither oMLX nor any other machine. It is **not** network-free: the
+redirect tests and `scripts/tests/stubs/fake-omlx.py` bind ports on 127.0.0.1 that the system
+picks, which is the only way to test a call site rather than the function it calls.
+`StubClient` fakes
 the `OmlxClienting` protocol. When adding a tool, add it to `defineTools()` and to
 `executeToolCall`; `testEveryDeclaredToolDispatches` will catch the second if you
 forget it.

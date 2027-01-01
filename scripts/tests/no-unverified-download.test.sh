@@ -147,7 +147,7 @@ scan_tree() {
     # -L follows symlinks. Without it a symlinked rogue is invisible to the scan while being
     # perfectly executable at runtime — `find -type f` does not report a symlink as a file,
     # so the allowlist never sees the path at all.
-    done < <(find -L "$plugin" -type f | sort)
+    done < <(find -L "$plugin" -type f ! -name .DS_Store | sort)
 
     return $((problems > 0))
 }

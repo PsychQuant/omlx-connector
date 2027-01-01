@@ -1,8 +1,8 @@
 # omlx-connector
 
-Connects [oMLX](https://github.com/jundot/omlx) to Claude Code, so that content which
-must not leave your machine never reaches a cloud API. One install, two ways to use
-it — as the agent, or as a tool the agent calls.
+Connects [oMLX](https://github.com/jundot/omlx) to Claude Code, Codex and other MCP clients,
+so that content which must not leave your machine never reaches a cloud API. One install, two
+ways to use it: as the agent, or as a tool that the agent hands a file to.
 
 ```bash
 omlx-claude --model <model-id>   # the local model answers you
@@ -35,16 +35,17 @@ at the local model's ability, which is the real cost: see
 
 **Usage 2 — Claude answers, and hands over what must stay local.** This is what the
 MCP server does. You keep frontier-model reasoning for the work that benefits from
-it, and route only the material that cannot leave the machine to oMLX.
+it, and hand the files that it must not read to oMLX. Hand over the path, not the text:
+see [What stays on your machine](#what-stays-on-your-machine).
 
 ```
 Usage 1                          Usage 2
                                  Claude Code  (cloud model)
-Claude Code  ──▶  oMLX                 │  MCP tool call
+Claude Code  ──▶  oMLX                 │  MCP tool call: two file paths
    (the CLI)      (answers you)        ▼
                                   omlx-connector ──▶ oMLX
                                        │
-                                       └─ only this part stays local
+                                       └─ reads the file, writes the result
 ```
 
 The motivating case for usage 2: material you are contractually or ethically barred
@@ -117,6 +118,43 @@ preflight, and the wider override are worth having on their own — but it shoul
 quietly keep asserting a workaround against a version nobody checked. Hence the
 notice.
 
+## What stays on your machine
+
+Claude, Codex and the others are cloud models. What they read, what they write into a tool
+call and what a tool replies has been sent to their provider. So it matters how a text gets
+to the tools:
+
+| | Call | Who sees the text |
+|---|---|---|
+| **File** | `input_path` and `output_path` | the local model |
+| **Text** | `text`, or `prompt` | the cloud model, then the local model |
+
+With a file, the server reads the text, sends it to oMLX and writes the result to a new file
+that only you can read. The reply holds the two paths, the size of the input, the model, the
+time, whether the result was cut off, and for `local_classify` whether the answer was one of
+your categories. It holds no text, no category and no quote from an error.
+**You open the result, not the agent.**
+
+The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folders there are
+fine), because programs take settings from such files. On a disk without access rights, such as
+exFAT, others who use the disk can read the file. `local_classify` writes JSON with the
+category in it; the other tools write the plain result.
+
+What this does not do:
+
+- It does not stop the agent from reading the files in another way. The skill in the plugin
+  tells it not to; a hook that refuses it is planned
+  ([#49](https://github.com/PsychQuant/omlx-connector/issues/49)).
+- It does not take back a text that is already in the conversation.
+- It is not a way to give the agent less access. The tools read any file that you can read,
+  also one that Claude Code is set to refuse. An agent could have a copy written and read
+  that. It can also have a new file written, with text that it asked the model for. Allow
+  these tools with this in mind. If you allowed them for good in version 0.3.1 or earlier,
+  look at that again: they could not write files then.
+
+The input has to be plain UTF-8 text of at most 10 MB. The whole text goes to the model in one
+request, so a long one can fail or be cut off.
+
 ## The loopback guarantee
 
 **Both** entry points refuse to send anything to a non-loopback host.
@@ -134,23 +172,21 @@ here is asserted into ANTHROPIC_BASE_URL at a higher precedence than anything el
 so the whole session, and the API token, would go there.
 ```
 
-The host must be an address **in its canonical form**. Parsing alone was not enough:
-`127.evil.example` is an ordinary registrable DNS name that a text check accepted, and
-`0127.13.37.42` is one that `inet_pton` accepted as 127.13.37.42 while the resolver and
-Claude Code's URL parser both read it as 87.13.37.42. Requiring the canonical spelling
-refuses anything two parsers could disagree about, so the gate never has to predict which
-one runs next.
-
 This is enforced in code rather than promised in documentation, because a privacy
 property that depends on nobody mis-editing a config file is not a privacy property.
-`OMLX_ALLOW_REMOTE=1` exists for the one legitimate exception — an oMLX instance on
-another machine you own — and requires a deliberate act to enable. Only the literal
-`1` counts; a stray `true` does not open the door.
+Only plain spellings count as this machine: `127.0.0.1` (or another 127.x.x.x address
+written as four plain decimal numbers), `localhost` and `[::1]`. So `127.example.com`,
+`0127.0.0.1` and `127.1` are refused, and a redirect from the server to a refused host is
+not followed. `OMLX_ALLOW_REMOTE=1` exists for the one legitimate exception — an oMLX
+instance on another machine you own — and requires a deliberate act to enable. It covers
+only the host you name in `OMLX_BASE_URL`: a redirect from that host is followed to the
+same host or back to this machine, and refused to any other host.
 
 The two commands share **one** implementation of this, `LoopbackPolicy` in
-`OmlxConnectorCore`. That is not tidiness. `omlx-claude` originally shipped without any
-loopback check at all — four independent reviewers found the gap in a single pass — and
-a second copy of an invariant is one copy plus a future divergence.
+`OmlxConnectorCore`. `omlx-claude` once shipped without any loopback check, and a second copy
+of a rule like this is one copy plus a future difference. An address in another spelling is
+refused even with `OMLX_ALLOW_REMOTE=1`: the setting means "the machine I named is mine", and
+such an address can name two machines.
 
 ## Requirements
 
@@ -175,6 +211,12 @@ plugin's version. Restart Claude Code afterwards so the server loads.
 Download `omlx-connector-<version>.mcpb` from
 [Releases](https://github.com/PsychQuant/omlx-connector/releases/latest) and open it.
 The bundle carries the signed binary, so there is nothing else to install.
+Its settings have one field, **oMLX base URL** (default `http://127.0.0.1:8000`),
+passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port,
+such as an SSH forward. Include the `http://`; a value without a scheme stops the
+server at startup. An empty field means the default, and the loopback rule above
+still applies to whatever is entered. With an SSH forward, the text goes to the
+machine at the other end of it (see [PRIVACY.md](mcpb/PRIVACY.md)).
 
 ### Manual
 
@@ -274,6 +316,9 @@ model id that does not begin with `claude-`.
 | `local_complete` | Arbitrary prompt; the escape hatch |
 | `local_models` | List available models, context windows, and what is loaded |
 
+The first four take the text itself, or `input_path` and `output_path`: see
+[What stays on your machine](#what-stays-on-your-machine).
+
 The Claude Code plugin also ships a `local-delegation` skill, which gives the agent a
 test for deciding *when* work belongs on a local model rather than leaving it to
 guess from tool names. The short version: ask whose words the text is. Someone else's
@@ -295,7 +340,7 @@ Qwen3.8-27B, already loaded:
 So `local_summarize` / `local_rewrite` / `local_classify` disable it, and
 `local_complete` takes `thinking: true` when a task genuinely needs working-out.
 When reasoning is on, the model's thinking is returned separately in a `reasoning`
-field rather than mixed into the answer.
+field rather than mixed into the answer. A call with file paths does not return it.
 
 One consequence worth knowing: with reasoning on, `max_tokens` must be well above
 the expected answer length, or the budget is consumed by thinking and the answer is
@@ -331,11 +376,48 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
-| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own |
+| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
+| `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. Covers only the host in `OMLX_BASE_URL`: a redirect to any host other than that one or this machine is refused |
+| `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |
+
+### oMLX with an API key
+
+Once an API key is set in oMLX, it refuses requests without one, and every tool fails until
+the MCP server has the key too. Put it in `OMLX_TOKEN`, in the environment that starts the
+server:
+
+- **Claude Code**: export the variable in the shell that you start `claude` from. Or put it
+  under `env` in `~/.claude/settings.json`: that works however Claude Code is started, but the
+  key is then in a plain text file, so do not do this if you share or publish that file.
+- **Codex**: add `env = { OMLX_TOKEN = "..." }` to the server in `~/.codex/config.toml`. The
+  same caution applies.
+- **Claude Desktop**: the bundle has no field for the key yet
+  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)). Use the setting below.
+
+To keep the key out of files, store it in the macOS keychain once, and read it from there in
+your shell profile. The first command asks for the key:
+
+```bash
+security add-generic-password -s omlx-api-key -a "$USER" -w
+export OMLX_TOKEN="$(security find-generic-password -s omlx-api-key -a "$USER" -w)"
+```
+
+Everything that Claude Code starts from that shell can read the variable. `bin/claude-local`
+reads it too and passes the key on the command line, where other programs can see it
+([#8](https://github.com/PsychQuant/omlx-connector/issues/8)).
+
+The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
+a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
+not get it, and another machine gets it only over `https`. When oMLX refuses a request, the
+error says whether the key is missing, wrong or was held back.
+
+Without a key: oMLX can skip the check for programs on this machine. This is a setting in the
+oMLX app (`auth.skip_api_key_verification` in its settings file). It has an effect only while
+oMLX listens on this machine alone. Change it yourself and do not ask an agent to: the settings
+file also holds the key.
 
 `127.0.0.1` is the default rather than `localhost` because the latter can resolve to
 `::1` first, which a server bound only to IPv4 will refuse.

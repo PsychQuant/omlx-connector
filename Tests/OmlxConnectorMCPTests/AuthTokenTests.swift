@@ -1,0 +1,298 @@
+import Foundation
+import XCTest
+
+@testable import OmlxConnectorMCP
+
+/// Issue #21: oMLX can require an API key, and the server had no way to send one.
+/// The key comes from `OMLX_TOKEN`, goes only to the configured address, and never
+/// appears in a message.
+final class AuthTokenConfigTests: XCTestCase {
+
+    // spectra-scenario: server-credential / OMLX_TOKEN has a value / whitespace and blank values
+    func testTheKeyIsTheTrimmedValueAndBlankMeansNone() throws {
+        let rows: [(value: String?, key: String?)] = [
+            (nil, nil), ("", nil), ("  \n", nil), ("secret", "secret"), (" secret\n", "secret"),
+        ]
+        for row in rows {
+            let environment = row.value.map { ["OMLX_TOKEN": $0] } ?? [:]
+            XCTAssertEqual(
+                try OmlxConfig.resolveAuthToken(environment: environment), row.key,
+                "\(String(describing: row.value))")
+        }
+    }
+
+    // spectra-scenario: server-credential / The value cannot be sent in a header / the message does not show the value
+    func testAValueThatCannotBeSentStopsTheServerWithoutBeingShown() {
+        for value in ["sec\nret", "sec ret", "secrét", "sec\u{0}ret", "sec\u{7F}ret"] {
+            XCTAssertThrowsError(try OmlxConfig.resolveAuthToken(environment: ["OMLX_TOKEN": value])) { error in
+                guard case OmlxError.invalidConfiguration = error else {
+                    return XCTFail("expected invalidConfiguration, got \(error)")
+                }
+                let message = describeForDisplay(error)
+                XCTAssertTrue(message.contains("OMLX_TOKEN"), message)
+                XCTAssertFalse(message.contains(value), message)
+                XCTAssertFalse(message.contains("ret"), message)
+            }
+        }
+    }
+
+    // spectra-scenario: server-credential / oMLX runs on another machine / where the key may go
+    func testTheKeyIsNotSentInTheClearToAnotherMachine() {
+        let rows: [(address: String, sent: Bool)] = [
+            ("http://127.0.0.1:8000", true), ("http://localhost:8000", true), ("http://[::1]:8000", true),
+            ("https://gpu.lan", true), ("HTTPS://gpu.lan", true), ("http://gpu.lan:8000", false),
+        ]
+        for row in rows {
+            XCTAssertEqual(OmlxConfig.permitsToken(to: URL(string: row.address)!), row.sent, row.address)
+        }
+    }
+
+    func testTheAddressIsSchemeHostAndPort() {
+        let base = URL(string: "http://127.0.0.1:8000/x")!
+        XCTAssertTrue(OmlxConfig.isSameAddress(URL(string: "HTTP://127.0.0.1:8000/v1/models")!, base))
+        for other in ["https://127.0.0.1:8000/x", "http://127.0.0.1:8001/x", "http://localhost:8000/x", "http://127.0.0.1/x"] {
+            XCTAssertFalse(OmlxConfig.isSameAddress(URL(string: other)!, base), other)
+        }
+        XCTAssertTrue(OmlxConfig.isSameAddress(URL(string: "https://gpu.lan")!, URL(string: "https://GPU.lan:443/x")!))
+        XCTAssertTrue(OmlxConfig.isSameAddress(URL(string: "http://localhost")!, URL(string: "http://localhost:80")!))
+    }
+}
+
+/// End to end, against real sockets on 127.0.0.1.
+final class AuthTokenRequestTests: XCTestCase {
+
+    private static let key = "secret-7f3a"
+    private static let bearer = "Bearer secret-7f3a"
+
+    private static func ok(_ request: FakeHTTPServer.Request) -> FakeHTTPServer.Response {
+        request.method == "GET"
+            ? .init(status: 200, body: #"{"models":[{"id":"m","loaded":true}]}"#)
+            : .init(status: 200, body: #"{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}]}"#)
+    }
+
+    private static let refusal = FakeHTTPServer.Response(
+        status: 401, body: #"{"error":{"message":"API key required"}}"#)
+
+    /// Runs the built program, as an MCP client starts it.
+    private func run(token: String?, server: FakeHTTPServer) throws -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("OmlxConnectorMCP")
+        process.arguments = ["--ping"]
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("OMLX_") }
+        environment["OMLX_BASE_URL"] = "http://127.0.0.1:\(server.port)"
+        environment["OMLX_TOKEN"] = token
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+    }
+
+    // spectra-scenario: server-credential / The program starts / the variable reaches the request
+    func testTheProgramSendsTheKeyFromItsEnvironment() throws {
+        let server = try FakeHTTPServer(respond: Self.ok)
+        defer { server.stop() }
+        let result = try run(token: Self.key, server: server)
+        XCTAssertEqual(result.status, 0, result.output)
+        XCTAssertEqual(server.received.map { $0.headers["authorization"] }, [Self.bearer])
+        XCTAssertFalse(result.output.contains(Self.key), result.output)
+    }
+
+    // spectra-scenario: server-credential / The value cannot be sent in a header / the program ends
+    func testTheProgramEndsWhenTheValueCannotBeSent() throws {
+        let server = try FakeHTTPServer(respond: Self.ok)
+        defer { server.stop() }
+        let result = try run(token: "sec\nret", server: server)
+        XCTAssertEqual(result.status, 2, result.output)
+        XCTAssertTrue(result.output.contains("OMLX_TOKEN"), result.output)
+        XCTAssertFalse(result.output.contains("ret"), result.output)
+        XCTAssertTrue(server.received.isEmpty)
+    }
+
+    // spectra-scenario: server-credential / A proxy is set in the system / the settings of a connection
+    func testRequestsToThisMachineUseNoProxy() {
+        for (address, direct) in [("http://127.0.0.1:8000", true), ("http://localhost:1", true), ("https://gpu.lan", false)] {
+            let config = OmlxConfig.sessionConfiguration(base: URL(string: address)!, timeout: 5)
+            XCTAssertEqual(config.connectionProxyDictionary?.isEmpty, direct ? true : nil, address)
+        }
+    }
+
+    // spectra-scenario: server-credential / oMLX repeats the key in an error / a redirect that repeats the key
+    func testARefusedRedirectShowsOnlyTheAddress() async throws {
+        let server = try FakeHTTPServer { _ in
+            .init(status: 302, body: "", headers: ["Location": "http://u:p@sso.example:81/in?t=\(Self.key)#\(Self.key)"])
+        }
+        defer { server.stop() }
+        let message = await failure(client(for: server))
+        XCTAssertTrue(message.contains("http://sso.example:81,"), message)
+        for hidden in [Self.key, "u:p", "/in"] { XCTAssertFalse(message.contains(hidden), message) }
+    }
+
+    // spectra-scenario: server-credential / oMLX repeats the key in an error / other spellings of the key
+    func testOtherSpellingsOfTheKeyAreCleaned() async throws {
+        let key = #"se"c\r/et"#
+        let bodies = [
+            #"{"error":{"message":"bad se\"c\u0001\\r/et"}}"#,  // a control character inside
+            #"{"detail":"bad se\"c\\r/et"}"#, #"{"detail":"bad se\"c\\r\/et"}"#,  // shown as raw JSON
+        ]
+        for body in bodies {
+            let server = try FakeHTTPServer { _ in .init(status: 500, body: body) }
+            defer { server.stop() }
+            let message = await failure(client(for: server, key: key))
+            XCTAssertTrue(message.contains("bad [OMLX_TOKEN]"), message)
+        }
+    }
+
+    // spectra-scenario: server-credential / oMLX answers with 401 / no key for another machine
+    func testTheAdviceForAnotherMachineIsHttps() async throws {
+        let server = try FakeHTTPServer { _ in Self.refusal }
+        defer { server.stop() }
+        let message = await failure(client(for: server, key: nil, host: "127.1"))
+        XCTAssertTrue(message.contains("Set OMLX_TOKEN") && message.contains("only over https"), message)
+        XCTAssertFalse(message.contains("skip"), message)
+    }
+
+    // spectra-scenario: server-credential / oMLX repeats the key in an error / a password in the address
+    func testAPasswordInTheAddressIsNotShown() async throws {
+        let server = try FakeHTTPServer { _ in Self.refusal }
+        defer { server.stop() }
+        for key in [nil, Self.key] {
+            let message = await failure(client(for: server, key: key, host: "user:pass@127.0.0.1"))
+            XCTAssertTrue(message.contains("http://127.0.0.1:\(server.port) "), message)
+            XCTAssertFalse(message.contains("pass@"), message)
+        }
+    }
+
+    /// `host: "127.1"` stands in for another machine, as in the redirect tests: the gate
+    /// does not take it for this one, and a connection to it still arrives here.
+    private func client(
+        for server: FakeHTTPServer, key: String? = AuthTokenRequestTests.key, host: String = "127.0.0.1"
+    ) -> OmlxClient {
+        OmlxClient(
+            baseURL: URL(string: "http://\(host):\(server.port)")!, timeout: 30, configuredModel: "m",
+            authToken: key)
+    }
+
+    private func complete(_ client: OmlxClient) async throws {
+        _ = try await client.complete(
+            prompt: "p", system: nil, model: nil, maxTokens: 8, temperature: nil, thinking: true)
+    }
+
+    /// The message a caller would see for a failing `listModels`.
+    private func failure(_ client: OmlxClient, file: StaticString = #filePath, line: UInt = #line) async -> String {
+        do {
+            _ = try await client.listModels()
+            XCTFail("expected an error", file: file, line: line)
+            return ""
+        } catch {
+            return describeForDisplay(error)
+        }
+    }
+
+    // spectra-scenario: server-credential / oMLX runs on this machine / both kinds of request carry the key
+    func testEveryRequestCarriesTheKey() async throws {
+        let server = try FakeHTTPServer(respond: Self.ok)
+        defer { server.stop() }
+        let client = client(for: server)
+        _ = try await client.listModels()
+        try await complete(client)
+        XCTAssertEqual(server.received.map { $0.headers["authorization"] }, [Self.bearer, Self.bearer])
+    }
+
+    // spectra-scenario: server-credential / oMLX runs on this machine / no key, no header
+    func testWithoutAKeyThereIsNoHeader() async throws {
+        let server = try FakeHTTPServer(respond: Self.ok)
+        defer { server.stop() }
+        try await complete(client(for: server, key: nil))
+        XCTAssertEqual(server.received.count, 1)
+        XCTAssertNil(server.received.first?.headers["authorization"])
+    }
+
+    // spectra-scenario: server-credential / The server answers with a redirect / another port on this machine
+    func testARedirectToAnotherPortDoesNotCarryTheKey() async throws {
+        let target = try FakeHTTPServer(respond: Self.ok)
+        defer { target.stop() }
+        let origin = try FakeHTTPServer { _ in
+            .init(status: 307, body: "", headers: ["Location": "http://127.0.0.1:\(target.port)/v1/chat/completions"])
+        }
+        defer { origin.stop() }
+        try await complete(client(for: origin))
+        XCTAssertEqual(origin.received.first?.headers["authorization"], Self.bearer)
+        XCTAssertEqual(target.received.count, 1, "the redirect itself is still followed")
+        XCTAssertNil(target.received.first?.headers["authorization"])
+    }
+
+    // spectra-scenario: server-credential / The server answers with a redirect / the same address
+    func testARedirectOnTheSameAddressKeepsTheKey() async throws {
+        let server = try FakeHTTPServer { request in
+            request.path == "/moved"
+                ? Self.ok(request) : .init(status: 307, body: "", headers: ["Location": "/moved"])
+        }
+        defer { server.stop() }
+        try await complete(client(for: server))
+        XCTAssertEqual(server.received.map(\.path), ["/v1/chat/completions", "/moved"])
+        XCTAssertEqual(server.received.map { $0.headers["authorization"] }, [Self.bearer, Self.bearer])
+    }
+
+    // spectra-scenario: server-credential / oMLX answers with 401 / no key is set
+    func testARefusalWithoutAKeySaysHowToSetOne() async throws {
+        let server = try FakeHTTPServer { _ in Self.refusal }
+        defer { server.stop() }
+        let message = await failure(client(for: server, key: nil))
+        XCTAssertTrue(message.contains("requires an API key"), message)
+        XCTAssertTrue(message.contains("Set OMLX_TOKEN"), message)
+        XCTAssertTrue(message.contains("skip"), "names the alternative in oMLX: \(message)")
+    }
+
+    // spectra-scenario: server-credential / oMLX answers with 401 / the key is wrong
+    func testARefusedKeyIsReportedAsRefused() async throws {
+        let server = try FakeHTTPServer { _ in Self.refusal }
+        defer { server.stop() }
+        let message = await failure(client(for: server))
+        XCTAssertTrue(message.contains("refused the API key in OMLX_TOKEN"), message)
+        XCTAssertFalse(message.contains(Self.key), message)
+    }
+
+    // spectra-scenario: server-credential / oMLX answers with 401 / the key was held back
+    func testAKeyHeldBackFromAnotherMachineIsExplained() async throws {
+        let server = try FakeHTTPServer { _ in Self.refusal }
+        defer { server.stop() }
+        let message = await failure(client(for: server, host: "127.1"))
+        XCTAssertNil(server.received.first?.headers["authorization"])
+        XCTAssertTrue(message.contains("OMLX_TOKEN was not sent"), message)
+        XCTAssertTrue(message.contains("https"), message)
+        XCTAssertFalse(message.contains(Self.key), message)
+    }
+
+    // spectra-scenario: server-credential / oMLX answers with 401 / the redirect target wants a key
+    func testARefusalAfterARedirectSaysTheKeyStayedBehind() async throws {
+        let target = try FakeHTTPServer { _ in Self.refusal }
+        defer { target.stop() }
+        let origin = try FakeHTTPServer { _ in
+            .init(status: 307, body: "", headers: ["Location": "http://127.0.0.1:\(target.port)/v1/models/status"])
+        }
+        defer { origin.stop() }
+        let message = await failure(client(for: origin))
+        XCTAssertTrue(message.contains("OMLX_TOKEN was not sent"), message)
+        XCTAssertTrue(message.contains("redirect"), message)
+        XCTAssertFalse(message.contains(Self.key), message)
+    }
+
+    // spectra-scenario: server-credential / oMLX repeats the key in an error / an error that repeats the header
+    func testAnErrorThatRepeatsTheKeyIsCleaned() async throws {
+        // The second answer puts the key across the length limit of the sanitizer: cleaning
+        // after the cut would leave the first half of the key.
+        let padding = String(repeating: "x", count: 495)
+        for text in ["bad header: \(Self.bearer)", padding + Self.key] {
+            let server = try FakeHTTPServer { _ in .init(status: 500, body: #"{"error":{"message":"\#(text)"}}"#) }
+            defer { server.stop() }
+            let message = await failure(client(for: server))
+            XCTAssertFalse(message.contains("secre"), message)
+            XCTAssertTrue(message.contains(text.hasPrefix("bad") ? "bad header: Bearer [OMLX_TOKEN]" : padding), message)
+        }
+    }
+}

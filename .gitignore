@@ -49,3 +49,6 @@ __pycache__/
 # beside the destination so an interrupted run does not lose what it measured — which
 # means the default failure path drops one inside the repo, carrying verbatim reply text.
 scripts/eval/results.jsonl.partial*
+
+# Spectra app data
+.spectra/

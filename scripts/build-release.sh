@@ -69,7 +69,9 @@ for mirror in \
     .claude-plugin/marketplace.json \
     "$MCPB_DIR/manifest.json"
 do
-    [ -f "$mirror" ] || continue
+    # Every mirror is part of this repo, so a missing one is a failure and not a skip: a
+    # moved file would otherwise switch its own check off.
+    [ -f "$mirror" ] || { echo "✗ version mirror not found: $mirror" >&2; exit 1; }
     # Compare the `version` KEY, not "does this string appear anywhere in the file".
     # A description, a URL, or a nested version would have satisfied the old grep.
     MIRROR_VERSION=$(python3 -c "
@@ -113,17 +115,7 @@ fi
 echo "→ version and name mirrors agree"
 
 # --- build --------------------------------------------------------------------
-# One build produces every executable product in the package.
-swift build -c release --arch arm64
-
-rm -rf "$DIST_DIR"
-mkdir -p "$DIST_DIR"
-for binary in "${RELEASE_BINARIES[@]}"; do
-    BUILT=".build/arm64-apple-macosx/release/$binary"
-    [ -f "$BUILT" ] || BUILT=".build/release/$binary"
-    [ -f "$BUILT" ] || { echo "✗ built binary not found: $binary" >&2; exit 1; }
-    cp "$BUILT" "$DIST_DIR/$binary"
-done
+scripts/build-binary.sh
 
 # --- sign ---------------------------------------------------------------------
 # Hardened runtime is required for notarization. No entitlements: neither process
@@ -134,6 +126,12 @@ for binary in "${RELEASE_BINARIES[@]}"; do
     codesign --force --options runtime --timestamp \
         --sign "$DEVELOPER_ID" "$DIST_DIR/$binary"
     codesign --verify --strict --verbose=1 "$DIST_DIR/$binary"
+done
+
+# --- check --------------------------------------------------------------------
+# Before notarization, so that a binary that cannot start on an older macOS stops here.
+for binary in "${RELEASE_BINARIES[@]}"; do
+    scripts/check-release-binary.sh "$DIST_DIR/$binary"
 done
 
 # --- notarize -----------------------------------------------------------------

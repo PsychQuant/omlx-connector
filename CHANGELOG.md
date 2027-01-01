@@ -1,0 +1,79 @@
+# Changelog
+
+Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
+[GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
+
+## Unreleased
+
+### Added
+
+- The server can send an API key to oMLX. Set `OMLX_TOKEN` to the key. The key goes only to the
+  address in `OMLX_BASE_URL`, and to another machine only over `https`. Claude Desktop has no
+  field for it yet. (#21)
+- `local_summarize`, `local_rewrite`, `local_classify` and `local_complete` accept the path of
+  a text file (`input_path`) and of a new file for the result (`output_path`). The reply then
+  holds nothing of the content, so a cloud model that calls the tools does not see it. The new
+  file cannot be hidden or in `~/Library`, except in a cloud folder there. (#47)
+
+### Changed
+
+- The descriptions no longer say that text passed to the tools stays on this machine. The cloud
+  model that makes the call has already seen it. **If you used the tools for confidential text,
+  that text was sent to the model that you talk to.** Use the file paths for it from now on. (#47)
+- The four tools are no longer marked as read-only, because they can create a file. (#47)
+
+### Fixed
+
+- When oMLX requires an API key, the error now says whether the key is missing, wrong or was
+  held back, and what to do. Before, it was "oMLX returned HTTP 401: API key required". (#21)
+- Requests to this machine never use a proxy, also not one from an automatic proxy
+  configuration. (#21)
+- When oMLX takes longer than the time limit, the error says so. Before, it said that no server
+  responds. (#47)
+
+## 0.3.1 (2026-12-26)
+
+If you use macOS 14 or 15, update from 0.3.0 to this version.
+
+### Fixed
+
+- 0.3.0 stopped as soon as it started on macOS 15, because it needs a library that only macOS 26
+  and later have. macOS 14 does not have that library either, but was not tested. The library is
+  now optional, as it was in 0.2.1. (#41)
+
+## 0.3.0 (2026-12-25)
+
+Updating is recommended. Every earlier version (0.1.0, 0.2.0 and 0.2.1) has both flaws listed
+under Security.
+
+### Added
+
+- Claude Desktop bundle: a setting for the oMLX base URL, for an oMLX on another local
+  port, such as an SSH forward. An empty setting means the default,
+  `http://127.0.0.1:8000`. With an SSH forward, the text goes to the machine at the other
+  end. (#25)
+
+### Changed
+
+- `OMLX_ALLOW_REMOTE=1` covers only the machine named in `OMLX_BASE_URL`. If that machine
+  answers with a redirect, the redirect is followed to the same host or to this Mac, and
+  refused to any other host. Before, it was followed anywhere. (#25)
+- Short or padded forms such as `127.1` and `127.000.000.001` no longer count as this Mac, so
+  they are refused by default. Write four numbers without leading zeros, for example
+  `127.0.0.1`. (#25)
+- An empty or blank `OMLX_BASE_URL` means the default. Before, it stopped the server at
+  startup. Spaces and line breaks around the value are ignored. (#25)
+
+### Security
+
+- Names that only start with `127.`, such as `127.evil.example`, passed the loopback check,
+  so text was sent there if `OMLX_BASE_URL` named one. They are now refused unless
+  `OMLX_ALLOW_REMOTE=1` is set. (#25)
+- A redirect from the configured server could send the whole prompt to another host. Now a
+  redirect is refused unless it leads to the configured host or to this Mac. (#25)
+
+### Not tested
+
+- This version was tested only against fake servers on `127.0.0.1`, not against a running
+  oMLX.
+- The new Claude Desktop setting has not been looked at in Claude Desktop itself.

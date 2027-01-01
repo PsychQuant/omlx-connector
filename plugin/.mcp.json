@@ -2,6 +2,6 @@
   "omlx": {
     "type": "stdio",
     "command": "${CLAUDE_PLUGIN_ROOT}/bin/omlx-connector-wrapper.sh",
-    "description": "Delegate text work to a local model on oMLX — content never leaves this machine"
+    "description": "Delegate text work to a local model on oMLX. Pass a file path to keep the content from Claude"
   }
 }

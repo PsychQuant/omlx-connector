@@ -222,19 +222,29 @@ final class LoopbackIsAddressNotTextTests: XCTestCase {
         }
     }
 
-    func testIPv6LoopbackInEverySpelling() {
-        // Matching `::1` by string equality refused every other spelling of the same
-        // address, which sent users to OMLX_ALLOW_REMOTE for a loopback host.
-        for host in ["::1", "[::1]", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001"] {
-            XCTAssertTrue(LoopbackPolicy.isLoopback(host), "\(host) is ::1")
+    func testThisMachineInAnotherSpellingIsToldToBeWrittenPlainly() {
+        // These were accepted until `main` (0.3.0) and this branch were merged: every parser
+        // agrees on them, and refusing them as *remote* had sent users to OMLX_ALLOW_REMOTE.
+        // `.nonCanonical` has neither problem, since its message says how to write the address.
+        // One short list of spellings is easier to keep right than a list plus exceptions.
+        XCTAssertEqual(LoopbackPolicy.classify("[::1]"), .loopback)
+        for host in ["0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "::0001",
+                     "::ffff:127.0.0.1", "::1%lo0", "127.1", "2130706433", "0x7f.0.0.1",
+                     "127.0.0.1.", "localhost.", "[127.0.0.1]", "[::1", "[[::1]]"] {
+            XCTAssertEqual(LoopbackPolicy.classify(host), .nonCanonical, host)
         }
+        XCTAssertEqual(LoopbackPolicy.classify("::ffff:8.8.8.8"), .remote)
+        XCTAssertEqual(LoopbackPolicy.classify("fe80::1%en0"), .remote)
     }
 
-    func testIPv4MappedLoopbackIsLoopback() {
-        // ::ffff:127.0.0.1 reaches 127.0.0.1. Treating it as remote would be merely
-        // annoying; treating a mapped *remote* address as local would not be.
-        XCTAssertTrue(LoopbackPolicy.isLoopback("::ffff:127.0.0.1"))
-        XCTAssertFalse(LoopbackPolicy.isLoopback("::ffff:8.8.8.8"))
+    func testAPercentSignDoesNotTurnANameIntoAnAddress() {
+        // Found in the review of PR #28: the zone id was cut off before the address was read,
+        // for IPv4 too, so this name was 127.0.0.1 to the gate. A URL writes it as %25.
+        for host in ["127.0.0.1%.evil.invalid", "127.0.0.1%evil.invalid", "localhost%.evil.invalid"] {
+            XCTAssertEqual(LoopbackPolicy.classify(host), .nonCanonical, host)
+        }
+        XCTAssertThrowsError(try OmlxConfig.resolveBaseURL(
+            environment: ["OMLX_BASE_URL": "http://127.0.0.1%25.evil.invalid:8000", "OMLX_ALLOW_REMOTE": "1"]))
     }
 
     func testTheOptInDoesNotBypassANonCanonicalSpelling() {
@@ -306,32 +316,6 @@ final class LoopbackIsAddressNotTextTests: XCTestCase {
                 LoopbackPolicy.isLoopback(host),
                 "\(host) embeds a non-canonical IPv4 literal")
         }
-    }
-
-    func testCanonicalIPv4MappedLoopbackStillWorks() {
-        XCTAssertTrue(LoopbackPolicy.isLoopback("::ffff:127.0.0.1"))
-        XCTAssertFalse(LoopbackPolicy.isLoopback("::ffff:8.8.8.8"))
-    }
-
-    func testIPv6HexGroupsAreNotCanonicalized_AndTheDocSaysSo() {
-        // Round 6: the doc comment on parseCanonicalIPv6 promised two guarantees — a
-        // canonical embedded IPv4 literal, AND "hex groups must be plain lowercase hex
-        // without an accidental second interpretation". Only the first exists. Nothing
-        // inspects hex groups, and the test that appeared to cover the second was vacuous:
-        // `::0001:0000:0000:0000:0001` is refused because it expands to ::1:0:0:0:1, which
-        // simply is not ::1 — it stayed green with the whole mechanism deleted.
-        //
-        // The honest resolution is to pin the real behaviour and correct the comment, not to
-        // add a check nobody needs: unlike a dotted quad, an IPv6 hex group has no second
-        // reading. `0001` is 1 under every parser. Leading zeros there are verbose, not
-        // ambiguous, and refusing them would repeat the over-strictness that once rejected
-        // `0:0:0:0:0:0:0:1`.
-        XCTAssertEqual(LoopbackPolicy.classify("::0001"), .loopback)
-        XCTAssertEqual(LoopbackPolicy.classify("0:0:0:0:0:0:0:0001"), .loopback)
-        XCTAssertEqual(LoopbackPolicy.classify("0000:0000:0000:0000:0000:0000:0000:0001"), .loopback)
-
-        // And the address that the vacuous test used: refused, but for its value.
-        XCTAssertEqual(LoopbackPolicy.classify("::0001:0000:0000:0000:0001"), .remote)
     }
 
     func testNonLoopbackAddressesAndNamesStayRefused() {

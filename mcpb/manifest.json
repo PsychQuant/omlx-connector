@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "omlx-connector",
   "display_name": "oMLX Connector",
-  "version": "0.3.0",
-  "description": "Delegate text work to a local model on oMLX — content never leaves your machine",
-  "long_description": "Lets Claude and other MCP clients hand off text work to a model running locally via oMLX, so material that must not be sent to a cloud API — recordings and transcripts of other people, unpublished research, client or student records — can still be summarized, rewritten, and classified. The server refuses non-loopback hosts unless explicitly permitted, so the privacy property is enforced in code rather than promised in documentation. Requires macOS on Apple silicon and a running oMLX server.",
+  "version": "0.3.1",
+  "description": "Delegate text work to a local model on oMLX, by file path when Claude must not see the content",
+  "long_description": "Lets Claude and other MCP clients hand off text work to a model running locally via oMLX, so material that must not be sent to a cloud API — recordings and transcripts of other people, unpublished research, client or student records — can still be summarized, rewritten, and classified. For such material, name a file instead of pasting the text: text in the conversation has already been sent to Claude. The server refuses non-loopback hosts unless explicitly permitted. Requires macOS on Apple silicon and a running oMLX server.",
   "author": {
     "name": "Che Cheng",
     "url": "https://github.com/PsychQuant"
@@ -34,7 +34,18 @@
     "mcp_config": {
       "command": "${__dirname}/server/OmlxConnectorMCP",
       "args": [],
-      "env": {}
+      "env": {
+        "OMLX_BASE_URL": "${user_config.base_url}"
+      }
+    }
+  },
+  "user_config": {
+    "base_url": {
+      "type": "string",
+      "title": "oMLX base URL",
+      "description": "Address of the oMLX server, starting with http://, e.g. http://127.0.0.1:18000 for oMLX on another local port. Leave empty for the default. Only 127.0.0.1 (or another 127.x.x.x address written as four plain numbers), localhost and [::1] are accepted. Any other host is refused, including this Mac's own network address or name. If the port is an SSH forward, the text goes to the machine at the other end of the forward.",
+      "default": "http://127.0.0.1:8000",
+      "required": false
     }
   },
   "tools": [

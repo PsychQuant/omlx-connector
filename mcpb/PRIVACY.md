@@ -1,13 +1,26 @@
 # Privacy
 
-This server exists so that text you process does not leave your machine. That claim is
-worth stating precisely.
+This server sends text to a model on your own machine and to nothing else. Whether the text
+has reached a cloud model by another way depends on how you hand it over.
+
+## Text in the conversation, and text in a file
+
+The program that calls this server, such as Claude Desktop or Claude Code, runs on a cloud
+model. Everything in the conversation has been sent to it, and so has the text that it passes
+in a tool call and the text in the reply.
+
+To keep a text from the cloud model, do not paste it. Name a file: the tools accept
+`input_path` and `output_path`. This server then reads the file, sends the text to oMLX,
+writes the result to the new file, and answers with the two paths, the size of the input,
+the model, the time, whether the result was cut off, and for `local_classify` whether the
+answer was one of the categories (not which). The reply and the error messages hold nothing of the text. This protects the text as long as
+nothing else shows the two files to the cloud model.
 
 ## Where your content goes
 
 Text passed to any tool is sent over HTTP to an oMLX server, which by default is
-`http://127.0.0.1:8000` — a loopback address on the same machine. It never leaves the
-host.
+`http://127.0.0.1:8000` — a loopback address on the same machine. This request never leaves
+the host, unless something on the host forwards that port elsewhere (see below).
 
 The server **refuses to start** if `OMLX_BASE_URL` names a non-loopback host, unless
 `OMLX_ALLOW_REMOTE=1` is also set. That check is in the code, not in a configuration
@@ -19,9 +32,29 @@ that content stays on this machine. If 'example.com' is a machine you own and yo
 intend to send content there, set OMLX_ALLOW_REMOTE=1.
 ```
 
+A host counts as this machine only in these spellings: `127.0.0.1` (or another 127.x.x.x
+address written as four plain decimal numbers), `localhost`, or `[::1]`. Look-alike
+names such as `127.example.com`, and spellings that different programs read as different
+addresses (`0127.0.0.1`, `127.1`, `0x7f.0.0.1`), are refused. The same check applies to
+redirects: if the server at the configured address answers with a redirect to a host the
+check would refuse, the redirect is not followed and nothing is sent there.
+
+**A loopback port can still lead elsewhere.** If the port you configure is an SSH
+forward, or any other tunnel or proxy listening on this machine, the text goes on to the
+machine at the other end of it. This server cannot see past the local port. Setting up
+such a forward is the same decision as `OMLX_ALLOW_REMOTE=1`, made in your SSH
+configuration instead: use it only to reach a machine you control.
+
 If you do set `OMLX_ALLOW_REMOTE=1`, content travels to whatever host you named, over
 plain HTTP. The guarantee then becomes whatever that host and network provide. Only
-use it for a machine you control on a network you trust.
+use it for a machine you control on a network you trust. The setting covers that host
+only: if it answers with a redirect, the redirect is followed to the same host or back to
+this machine, and refused to any other host.
+
+**The API key.** If oMLX requires a key and `OMLX_TOKEN` is set, the key is sent with each
+request to the configured address, and nowhere else: a redirect to another address does not
+get it, and another machine gets it only over `https`. It is not written to a file and does
+not appear in error messages.
 
 ## What is collected
 
@@ -39,7 +72,9 @@ ships the binary inside it and makes no such request.
 
 ## What is stored
 
-Nothing by this server. It holds no state between calls and writes no files.
+This server holds no state between calls. It writes a file only when a call names an
+`output_path`. That file holds the result, only your user account can read it, and an
+existing file is never replaced.
 
 The oMLX server it talks to may cache model state on disk (its KV cache), governed by
 oMLX's own settings, not by this server. See
@@ -52,8 +87,8 @@ host application may capture in its logs. Suppress it with
 `OMLX_CONNECTOR_NO_BANNER=1`.
 
 Error messages may quote responses from the oMLX server. These are sanitized of
-control characters before display, and bounded in length. Your input text is not
-echoed into error messages.
+control characters before display, and bounded in length. Such a response can quote text that
+was passed in the call. When the text came from a file, the response is not quoted at all.
 
 ## Third parties
 

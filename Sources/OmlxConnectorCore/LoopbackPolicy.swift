@@ -36,9 +36,12 @@ public enum LoopbackPolicy {
     /// swapped for another, and the sentence asserting otherwise is what made the second
     /// defect harder to see than the first.
     ///
-    /// What holds is narrower and checkable: the host must **already be canonical**. Any
-    /// spelling two parsers could read differently fails the round-trip, so the gate never
-    /// has to predict which parser runs later. That is a property, not a list of examples.
+    /// What holds is narrower and checkable: this machine has **three** spellings here, an
+    /// address in 127.0.0.0/8 as four plain decimal numbers, `localhost`, and `::1`. Any
+    /// other way to write it is refused with the advice to write it plainly, so the gate
+    /// never has to predict which parser runs later. That includes spellings every parser
+    /// agrees on (`0:0:0:0:0:0:0:1`, `::ffff:127.0.0.1`): accepting them needs a longer
+    /// argument than refusing them, and the plain spelling costs the user nothing.
     ///
     /// **DNS is deliberately not consulted.** Resolving the name would make the answer
     /// depend on a lookup that can differ between this check and the connection that
@@ -64,22 +67,34 @@ public enum LoopbackPolicy {
     }
 
     public static func classify(_ host: String) -> Verdict {
-        let normalized = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-            .lowercased()
-        if normalized.isEmpty { return .remote }
-        if normalized == "localhost" { return .loopback }
+        let text = host.lowercased()
+        if text.isEmpty { return .remote }
+        if text == "localhost" || text == "::1" || text == "[::1]" { return .loopback }
+        if let octets = canonicalIPv4(text) { return octets[0] == 127 ? .loopback : .remote }
 
-        // A zone id (`fe80::1%en0`) is not part of the address itself.
-        let address = normalized.split(separator: "%", maxSplits: 1).first.map(String.init)
-            ?? normalized
+        // One balanced pair of brackets is how a URL writes an IPv6 address.
+        var bare = text
+        if text.hasPrefix("["), text.hasSuffix("]") { bare = String(text.dropFirst().dropLast()) }
 
-        if let v4 = parseCanonicalIPv4(address) { return v4.0 == 127 ? .loopback : .remote }
-        if let v6 = parseCanonicalIPv6(address) {
-            return isIPv6Loopback(v6) ? .loopback : .remote
+        // A zone id (`fe80::1%en0`) belongs to IPv6 only. Cutting at `%` before looking at the
+        // address read `127.0.0.1%.evil.invalid`, a name, as 127.0.0.1.
+        let parts = bare.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false)
+        if let bytes = ipv6(String(parts[0])), parts.count == 1 || !parts[1].isEmpty {
+            return namesThisMachineOrEmbedsAnUnclearIPv4(bytes, text: String(parts[0]))
+                ? .nonCanonical : .remote
         }
-        // It parses as an address but not in canonical form — the ambiguous case. Anything
-        // that is not an address at all is an ordinary name, and remote.
-        if parsesAsAddressInAnyForm(address) { return .nonCanonical }
+
+        // Not an address in plain form. What is left is a name, unless some parser could still
+        // take it for an address: `0127.0.0.1`, `127.1`, `0x7f.1`, `127.0.0.1.`, `[127.0.0.1]`.
+        let strays = CharacterSet(charactersIn: "[]%:")
+        if text.rangeOfCharacter(from: strays) != nil || !text.utf8.allSatisfy({ $0 < 0x80 }) {
+            return .nonCanonical  // non-ASCII too: a resolver can map full-width digits to 127.0.0.1
+        }
+        let undotted = text.hasSuffix(".") ? String(text.dropLast()) : text
+        var address = in_addr()
+        if undotted == "localhost" || undotted.withCString({ inet_aton($0, &address) }) == 1 {
+            return .nonCanonical
+        }
         return .remote
     }
 
@@ -87,17 +102,6 @@ public enum LoopbackPolicy {
     /// ask exactly this; `classify` is for callers that must also explain a refusal.
     public static func isLoopback(_ host: String) -> Bool {
         classify(host) == .loopback
-    }
-
-    /// Parses under `inet_pton`'s lenient rules, ignoring canonical form.
-    ///
-    /// Used only to tell "ambiguous address" from "ordinary hostname", so that the two get
-    /// different advice. It must never gate anything on its own.
-    private static func parsesAsAddressInAnyForm(_ text: String) -> Bool {
-        var v4 = in_addr()
-        if text.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 { return true }
-        var v6 = in6_addr()
-        return text.withCString { inet_pton(AF_INET6, $0, &v6) } == 1
     }
 
     /// The deliberate opt-out, for the one legitimate case: an oMLX instance on another
@@ -112,92 +116,51 @@ public enum LoopbackPolicy {
         environment["OMLX_ALLOW_REMOTE"] == "1"
     }
 
+    /// The host of `url` as it is written there. `URL.host` decodes percent signs and drops
+    /// brackets, so a check on it would read `http://127%2E0%2E0%2E1` and `http://[127.0.0.1]`
+    /// as the plain 127.0.0.1, while the connection gets the original text (#35).
+    public static func writtenHost(of url: URL) -> String? {
+        guard let host = url.host(percentEncoded: true), !host.isEmpty else { return nil }
+        // Foundation drops the brackets here as well; only the URL text still shows them.
+        let text = url.absoluteString
+        return text.contains("[" + host + "]") ? "[" + host + "]" : host
+    }
+
     // MARK: - Address parsing
 
-    /// Parses only if `text` is already the address's canonical spelling.
-    ///
-    /// The round-trip is the whole point. `inet_pton` on BSD reads a leading-zero field
-    /// as decimal, while the system resolver and Claude Code's WHATWG URL parser read it
-    /// as octal — so `0127.13.37.42` was accepted here as 127.13.37.42 and resolved by
-    /// everything downstream to 87.13.37.42, routable space. Since only the first octet
-    /// was inspected, that made all of 87.0.0.0/8 reachable, and the preflight (URLSession,
-    /// which happens to agree with `inet_pton`) reported success against the real local
-    /// server on the way past.
-    ///
-    /// Demanding canonical form removes the disagreement rather than trying to predict
-    /// it: any spelling two parsers could read differently is not canonical, so it is
-    /// refused here without needing to know which parser runs later.
-    private static func parseCanonicalIPv4(_ text: String) -> (UInt8, UInt8, UInt8, UInt8)? {
-        var addr = in_addr()
-        guard text.withCString({ inet_pton(AF_INET, $0, &addr) }) == 1 else { return nil }
-
-        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-        guard let printed = inet_ntop(AF_INET, &addr, &buffer, socklen_t(INET_ADDRSTRLEN)),
-            String(cString: printed) == text
-        else { return nil }
-
-        let raw = addr.s_addr.bigEndian
-        return (
-            UInt8((raw >> 24) & 0xff), UInt8((raw >> 16) & 0xff),
-            UInt8((raw >> 8) & 0xff), UInt8(raw & 0xff)
-        )
+    /// The four octets of `text` if it is four plain decimal numbers, each 0...255, with no
+    /// leading zero. Written out rather than left to `inet_pton`, which on BSD takes a leading
+    /// zero as decimal while the system resolver and Claude Code's URL parser take it as octal:
+    /// `0127.13.37.42` passed here as 127.13.37.42 and everything downstream went to
+    /// 87.13.37.42.
+    private static func canonicalIPv4(_ text: String) -> [UInt8]? {
+        let fields = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count == 4 else { return nil }
+        var octets: [UInt8] = []
+        for field in fields {
+            guard (1...3).contains(field.utf8.count),
+                field.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+                field == "0" || field.first != "0",
+                let value = UInt8(field)
+            else { return nil }
+            octets.append(value)
+        }
+        return octets
     }
 
-    /// Parses v6, refusing any spelling `inet_pton` would read differently from a
-    /// stricter parser.
-    ///
-    /// The previous version tried to do this by re-parsing `inet_ntop`'s output and
-    /// comparing bytes. **That was a tautology** — `inet_pton(inet_ntop(x)) == x` always
-    /// holds, verified across eleven spellings — so the guard rejected nothing, v6 had no
-    /// canonicalization at all, and deleting the whole block left the suite green. The
-    /// octal defect fixed on the v4 path therefore survived through
-    /// `::ffff:0127.13.37.42`, which reached `isIPv6Loopback` as bytes 127.13.37.42.
-    ///
-    /// A text round-trip is the wrong tool here, because `0:0:0:0:0:0:0:1` is a spelling
-    /// people write that `inet_ntop` prints as `::1`. So the one thing that actually admits
-    /// disagreement is checked directly instead: **an embedded IPv4 literal must itself be
-    /// canonical**, since `inet_pton` applies the same leading-zero leniency to a dotted quad
-    /// inside `::ffff:a.b.c.d` that it does to a bare one.
-    ///
-    /// **Hex groups are deliberately not checked, and an earlier version of this comment
-    /// wrongly claimed they were.** Unlike a dotted quad, an IPv6 hex group has no second
-    /// reading — `0001` is 1 under every parser — so leading zeros there are verbose rather
-    /// than ambiguous, and refusing them would repeat the over-strictness that once rejected
-    /// `0:0:0:0:0:0:0:1` outright. `LoopbackGateTests` pins that: `::0001` is loopback.
-    ///
-    /// That false half is worth naming rather than quietly deleting. It is the fourth time a
-    /// guarantee has been written here that the code did not provide, and the test standing
-    /// in front of it was vacuous — it refused its fixture for the address's *value*, not for
-    /// its spelling, and stayed green with this whole mechanism removed.
-    private static func parseCanonicalIPv6(_ text: String) -> [UInt8]? {
-        var addr = in6_addr()
-        guard text.withCString({ inet_pton(AF_INET6, $0, &addr) }) == 1 else { return nil }
-
-        // `::ffff:a.b.c.d` and `::a.b.c.d` embed a dotted quad, and `inet_pton` applies
-        // the same leading-zero leniency there that it does for a bare v4 address.
-        if let lastColon = text.lastIndex(of: ":") {
-            let tail = String(text[text.index(after: lastColon)...])
-            if tail.contains(".") {
-                guard parseCanonicalIPv4(tail) != nil else { return nil }
-            }
-        }
-
-        return withUnsafeBytes(of: &addr) { Array($0) }
+    private static func ipv6(_ text: String) -> [UInt8]? {
+        var address = in6_addr()
+        guard text.withCString({ inet_pton(AF_INET6, $0, &address) }) == 1 else { return nil }
+        return withUnsafeBytes(of: &address) { Array($0) }
     }
 
-    /// `::1`, in any spelling, or an IPv4-mapped address inside 127/8.
-    ///
-    /// Spelling matters here in the other direction too: matching `::1` by string
-    /// equality refused `0:0:0:0:0:0:0:1` and the fully expanded form, sending users to
-    /// `OMLX_ALLOW_REMOTE` for an address that is this machine.
-    private static func isIPv6Loopback(_ bytes: [UInt8]) -> Bool {
-        guard bytes.count == 16 else { return false }
-        if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true }
-        // ::ffff:a.b.c.d — an IPv4 address wearing an IPv6 spelling; it reaches whatever
-        // a.b.c.d reaches, so it is loopback exactly when that is.
-        if bytes[0..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xff, bytes[11] == 0xff {
-            return bytes[12] == 127
-        }
-        return false
+    /// Whether an IPv6 address other than the plain `::1` is this machine after all, or holds
+    /// an IPv4 address that two parsers could read differently (`::ffff:0127.0.0.1`).
+    private static func namesThisMachineOrEmbedsAnUnclearIPv4(_ bytes: [UInt8], text: String) -> Bool {
+        if bytes[0..<15].allSatisfy({ $0 == 0 }), bytes[15] == 1 { return true }
+        let mapped = bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff
+        if mapped, bytes[12] == 127 { return true }
+        guard let tail = text.split(separator: ":").last, tail.contains(".") else { return false }
+        return canonicalIPv4(String(tail)) == nil
     }
 }
