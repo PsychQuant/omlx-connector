@@ -20,7 +20,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 
 ### Requirement: A text file becomes one page with both languages
 
-`local_translate` SHALL take `input_path`, `output_path` and `language`, and optionally `model`. The rules of `file-delegation` for the two files apply: the input is a UTF-8 text file, the output is a new file that only the user can read. The output SHALL be one HTML file with every part in the order of the document, and for each part its label, the original with its line breaks, and the translation to the right of it. A part without text SHALL be shown and not sent to the model. The parts with text SHALL be sent one at a time until one is translated, and the model that translated it SHALL be used for all others. The others SHALL be sent at most four at a time. A request SHALL ask for temperature 0, for an answer without thinking, and for room for 1,024 tokens and two more for each character of the part. A text that is too long for one request SHALL be cut at a blank line, the end of a line, the end of a sentence (`.`, `?` or `!` with a space, or `。`, `？`, `！`) or a space, in this order of preference, at the last such place that is not in the first quarter of what fits, and otherwise at the limit; and nothing of it SHALL be lost but white space at its end. A text of more than 2,000 parts SHALL be refused, and one with more than 2,000 form feeds before it is divided. `language` SHALL be at most 60 Unicode scalars, without line breaks and invisible characters; the server SHALL NOT judge whether it names a language. A `model` that is not a string SHALL be refused.
+`local_translate` SHALL take `input_path`, `output_path` and `language`, and optionally `model`. The rules of `file-delegation` for the two files apply: the input is a UTF-8 text file, the output is a new file that only the user can read. The output SHALL be one HTML file with every part in the order of the document, and for each part its label, the original with its line breaks, and the translation to the right of it. A part without text SHALL be shown and not sent to the model. White space after the last form feed is not a page. The parts with text SHALL be sent one at a time until one is translated, and the model that translated it SHALL be used for all others. The others SHALL be sent at most four at a time. A request SHALL ask for temperature 0, for an answer without thinking, and for room for 1,024 tokens and two more for each character of the part. A text that is too long for one request SHALL be cut at a blank line, the end of a line, the end of a sentence (`.`, `?` or `!` with a space, or `。`, `？`, `！`) or a space, in this order of preference, at the last such place that is not in the first quarter of what fits, and otherwise at the limit; and nothing of it SHALL be lost but white space at its end. A text of more than 2,000 parts SHALL be refused, and one with more than 2,000 form feeds before it is divided. `language` SHALL be at most 60 Unicode scalars, without line breaks and without invisible, private and unassigned characters; the server SHALL NOT judge whether it names a language. A `model` that is neither a string nor `null` SHALL be refused; `null` counts as not given.
 
 #### Scenario: A document is translated
 
@@ -37,7 +37,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 
 - **GIVEN** three pages and no `model`
 - **WHEN** the document is translated
-- **THEN** the first request names no model, and the other two name the model that answered the first
+- **THEN** for the first part the tool leaves the choice of the model to the settings of the server, and for the other two it asks for the model that answered the first
 
 ##### Example: a text without pages
 
@@ -94,7 +94,7 @@ A reader wants a long text in another language, and the text must not reach a cl
 ---
 ### Requirement: Problems are marked and do not stop the rest
 
-When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer that has text was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests fail, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent until oMLX answers a request that is still running, with a translation, with nothing or with a refusal because of the text, and the file SHALL mark what was never sent. In a number, a minus sign SHALL count, written as `-`, `−`, `–`, `－` or `‐`, and a point or hyphen after a letter, a digit or a closing bracket SHALL NOT. After a Chinese, Japanese or Korean character, `%` or `°`, a hyphen can be either, and only `−` is always a minus sign: a number with such a hyphen SHALL match with and without the sign. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file; `file-delegation` says what happens when a folder refuses to delete one. When the caller cancels the call before the file is created, no further part SHALL be sent, and there SHALL be no output file.
+When a part cannot be translated because oMLX refuses it, or answers nothing or only white space, the file SHALL say so at that part, with the error, and the other parts SHALL be translated. When an answer that has text was cut off at the token limit, the file SHALL say so at that part. When the original of a part has a number that its translation does not have, the file SHALL name the number at that part. When the first request shows that oMLX or the model cannot be used, which is every error but the statuses 400, 413, 422 and 500 and an empty answer, the call SHALL fail at once. When the first three requests fail, whatever the reason, the call SHALL fail. When four requests in a row fail later because oMLX or the model cannot be used, no more SHALL be sent until oMLX answers a request that is still running, with a translation, with nothing or with a refusal because of the text, and the file SHALL mark what was never sent. A number is made of the digits 0 to 9, also in their wide form. In a number, a minus sign SHALL count, written as `-`, `−`, `–`, `－` or `‐`, and a point or hyphen after a letter, a digit or a closing bracket SHALL NOT. After a Chinese, Japanese or Korean character, `%` or `°`, a hyphen can be either, and `−` is a minus sign there: a number with such a hyphen SHALL match with and without the sign. When no part could be translated, the call SHALL fail. A failed call SHALL NOT leave an output file; `file-delegation` says what happens when a folder refuses to delete one. When the caller cancels the call before the file is complete, as with every tool that writes a file, no further part SHALL be sent, and there SHALL be no output file.
 
 #### Scenario: The caller cancels
 
@@ -106,6 +106,12 @@ When a part cannot be translated because oMLX refuses it, or answers nothing or 
 - **GIVEN** a document of 40 pages
 - **WHEN** the call is cancelled after the first request was sent
 - **THEN** fewer than 10 requests are sent, and there is no output file
+
+##### Example: while the file is written
+
+- **GIVEN** a call that is cancelled when its file is about to be created
+- **WHEN** the file is written
+- **THEN** the call ends as cancelled, and there is no output file
 
 #### Scenario: A part fails
 
@@ -192,7 +198,9 @@ When a part cannot be translated because oMLX refuses it, or answers nothing or 
 | `The r was -0.45, p = .05` | `相關為-0.45，p值為.05` | none |
 | `介白素-6 於 2019年-2020年` | `interleukin-6 in 2019-2020` | none |
 | `interleukin-6, 2019 to 2020` | `介白素-6，2019年-2020年` | none |
-| `［2019］-7` | `2019 to 7` | none |
+| `［2019］-7 〈2019〉-7` | `2019 to 7, 2019 to 7` | none |
+| `N = １２` | `N = 12` | none |
+| `N = １２` | `N = 13` | `12` |
 | `為−0.45` | `0.45` | `-0.45` |
 | `-0.45` | `為−0.45` | none |
 | `5%-10%, 20°-30°` | `5% 至 10%，20 到 30 度` | none |
@@ -243,7 +251,7 @@ A request of `local_translate` SHALL be given 600 seconds, or `OMLX_TIMEOUT` whe
 ---
 ### Requirement: The reply of a translation holds no content
 
-The reply SHALL hold only: the name of the task, the two paths, the number of characters of the input, the number of pages and of parts, the labels of the parts that failed, were cut off or have numbers to check, the model, the time, and a fixed note. An error of the call SHALL NOT hold text of the document or text that oMLX sent. The output file may: it is for the user. A caller that goes looking can still learn a little from the lists of parts, because it chooses `language`. The description of the tool SHALL say that text that the agent reads has already been sent, and that it is to read neither file of a confidential document.
+The reply SHALL hold only: the name of the task, the two paths, the number of characters of the input, the number of pages and of parts, the labels of the parts that failed, were cut off or have numbers to check, the model, the time, and a fixed note. The name of the model in the reply of every tool SHALL be the one that was asked for or one that oMLX lists: an answer is made from the text and can hold any name. An error of the call SHALL NOT hold text of the document or text that oMLX sent. The output file may: it is for the user. A caller that goes looking can still learn a little from the lists of parts, because it chooses `language`. The description of the tool SHALL say that text that the agent reads has already been sent, and that it is to read neither file of a confidential document.
 
 #### Scenario: An agent reads the tool list
 
@@ -267,10 +275,16 @@ The reply SHALL hold only: the name of the task, the two paths, the number of ch
 - **WHEN** the document is translated
 - **THEN** the reply does not contain `SECRET`
 
+##### Example: a model name from the answer
+
+- **GIVEN** an oMLX that lists the model `listed`, a request for `asked`, and an answer that names `SECRET sentence`, `listed` or `asked`
+- **WHEN** the name of the model is passed on
+- **THEN** it is `asked`, `listed` and `asked`
+
 ---
 ### Requirement: Text in the output file is only text
 
-Everything in the output file that comes from the document, the model or the parameters SHALL be escaped, the text of an error, the file name and the name of the model too, and the file SHALL forbid scripts and loading anything. It SHALL ask browsers not to translate it: a browser that does sends the text to a server. A message that names the address of oMLX SHALL leave out the user, the password and the path, in the file, in the reply of every tool, in `--ping` and in the line that the server writes when it starts.
+Everything in the output file that comes from the document, the model or the parameters SHALL be escaped, the text of an error, the file name and the name of the model too, and the file SHALL forbid scripts and loading anything. It SHALL ask browsers not to translate it: a browser that does sends the text to a server. When this program names the address of oMLX, it SHALL show the scheme, the host and the port and nothing else, in the file, in the reply of every tool, in `--ping` and in the line that the server writes when it starts.
 
 #### Scenario: The document contains HTML
 
