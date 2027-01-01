@@ -13,13 +13,10 @@ in a tool call and the text in the reply.
 To keep a text from the cloud model, do not paste it. Name a file: the tools accept
 `input_path` and `output_path`. This server then reads the file, sends the text to oMLX,
 writes the result to the new file, and answers with the two paths, the size of the input,
-the model, the time, whether the result was cut off, the name of the task, and for
-`local_classify` whether the answer was one of the categories (not which). `local_translate`
-works by file only. It also gives the numbers of pages and parts, names the pages or parts that
-failed, were cut off or have numbers to check, and adds a fixed note on what to do with the file. The
-reply and the error messages hold nothing of the text. An agent can still learn a little from
-the lists of `local_translate`, because it chooses the language. This protects the text as long
-as nothing else shows the two files to the cloud model.
+the model, the time, whether the result was cut off, and for `local_classify` whether the
+answer was one of the categories (not which). The reply and the error messages hold nothing
+of the text. This protects the text as long as nothing else shows the two files to the cloud
+model.
 
 ## Where your content goes
 

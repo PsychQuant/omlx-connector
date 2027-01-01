@@ -3,8 +3,8 @@
 Connects [oMLX](https://github.com/jundot/omlx) to Claude Code. Installing this
 plugin delivers **both** entry points:
 
-- Six MCP tools — `local_summarize`, `local_rewrite`, `local_classify`,
-  `local_complete`, `local_translate`, `local_models` — for delegating work while Claude answers.
+- Five MCP tools — `local_summarize`, `local_rewrite`, `local_classify`,
+  `local_complete`, `local_models` — for delegating work while Claude answers.
 - The `omlx-claude` command, installed onto `~/bin` by a session-start hook, for
   running Claude Code itself on a local model.
 
@@ -28,7 +28,7 @@ frequently confused for each other. The axis is **who answers the user**.
 
 | | **Usage 1** | **Usage 2** |
 |---|---|---|
-| Started by | typing `omlx-claude` | the six tools below |
+| Started by | typing `omlx-claude` | the five tools below |
 | Who answers | the local model | Claude |
 | The local model is | the agent itself | a tool Claude calls |
 | Claude present | no | yes |

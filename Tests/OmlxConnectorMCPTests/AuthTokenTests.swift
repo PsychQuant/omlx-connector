@@ -170,6 +170,14 @@ final class AuthTokenRequestTests: XCTestCase {
         }
     }
 
+    // spectra-scenario: server-credential / oMLX repeats the key in an error / a server that is not there
+    func testAPasswordInAnAddressWithoutAServerIsNotShown() async {
+        let message = await failure(
+            OmlxClient(baseURL: URL(string: "http://user:secret@127.0.0.1:1/v1")!, timeout: 5))
+        XCTAssertTrue(message.contains("http://127.0.0.1:1"), message)
+        XCTAssertFalse(message.contains("secret"), message)
+    }
+
     /// `host: "127.1"` stands in for another machine, as in the redirect tests: the gate
     /// does not take it for this one, and a connection to it still arrives here.
     private func client(

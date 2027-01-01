@@ -29,7 +29,8 @@ do {
     exit(2)
 }
 
-let (client, translationClient) = OmlxClient.pair(baseURL: baseURL, authToken: authToken)
+let client = OmlxClient(
+    baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(), authToken: authToken)
 
 if arguments.contains("--ping") {
     do {
@@ -59,5 +60,5 @@ if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
         Data("\(MCPIdentity.name) \(AppVersion.current) → \(OmlxConfig.displayAddress(baseURL))\n".utf8))
 }
 
-let server = await OmlxConnectorServer(client: client, translationClient: translationClient)
+let server = await OmlxConnectorServer(client: client)
 try await server.run()
