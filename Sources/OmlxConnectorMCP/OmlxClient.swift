@@ -469,7 +469,8 @@ actor OmlxClient: OmlxClienting {
         return CompletionResult(
             text: text,
             reasoning: choice.message.reasoning_content,
-            model: Self.servedModel(reported: decoded.model, requested: resolvedModel),
+            model: await knownModel(
+                Self.servedModel(reported: decoded.model, requested: resolvedModel), requested: resolvedModel),
             finishReason: choice.finish_reason,
             completionTokens: decoded.usage?.completion_tokens,
             elapsedSeconds: decoded.usage?.total_time
@@ -493,6 +494,14 @@ actor OmlxClient: OmlxClienting {
             return requested
         }
         return reported
+    }
+
+    /// The name goes into the reply, which a cloud model reads. So it has to be one that was
+    /// asked for or that the server lists: an answer is made from the text and could hold any.
+    private func knownModel(_ reported: String, requested: String) async -> String {
+        guard reported != requested else { return requested }
+        let listed = (try? await listModels()) ?? []
+        return listed.contains { $0.id == reported } ? reported : requested
     }
 
     private func resolveModel(explicit: String?) async throws -> String {

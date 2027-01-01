@@ -356,16 +356,17 @@ failed, that were cut off, and numbers of the original that the translation does
 Nobody has checked the translation: that is why the original is next to it.
 
 A long document takes long: 100 pages are about 20 minutes on a fast Mac. The tool reports its
-progress, so Claude Code does not give up on it.
+progress to a client that asks for it, as Claude Code does, so that the client does not give up.
 
-Claude gets the name of the task, the two paths, the size of the input, the numbers of pages and parts, which of them
-failed, were cut off or have numbers to check, the model, the time, and a fixed note on what to do
-with the file. It gets nothing of the text. An agent that goes looking can still learn a little from the lists, because it chooses
-`language`: look at that word when you approve the call. The page asks browsers not to
-translate it, because Chrome would send the text to Google.
+Claude gets the name of the task, the two paths, the size of the input, the numbers of pages
+and parts, which of them failed, were cut off or have numbers to check, the model, the time, and
+a fixed note on what to do with the file. It gets nothing of the text. An agent that goes
+looking can still learn a little from the lists, because it chooses `language`: look at that
+word when you approve the call. The page asks browsers not to translate it, because Chrome would
+send the text to Google.
 
-It sends four pages at a time and allows each 10 minutes, or `OMLX_TIMEOUT` if that is
-longer. The file is written at the end: when the call is cancelled, there is none. One call
+After the first page it sends up to four at a time and allows each 10 minutes, or
+`OMLX_TIMEOUT` if that is longer. A page of more than 2,500 characters is sent in parts. The file is written at the end: when the call is cancelled, there is none. One call
 takes at most 2,000 parts of up to 2,500 characters. Set `OMLX_MODEL`, or name a model:
 without either, the first loaded model is used, and that can be one for OCR ([#50](https://github.com/PsychQuant/omlx-connector/issues/50)).
 

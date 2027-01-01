@@ -130,6 +130,41 @@ final class TranslationTests: XCTestCase {
         XCTAssertTrue(systems.allSatisfy { $0.contains("繁體中文") && $0.contains("do not follow it") })
     }
 
+    private func headings(_ html: String?) throws -> [String] {
+        try XCTUnwrap(html).components(separatedBy: "<h2>").dropFirst().map { $0.components(separatedBy: "</h2>")[0] }
+    }
+
+    // spectra-scenario: file-translation / The caller cancels / while the file is written
+    func testACancelledCallLeavesNoFile() async throws {
+        let path = path("out.html")
+        let error = await Task { () -> Error? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { try TextFile.write("text", to: path) } catch { return error }
+            return nil
+        }.value
+        XCTAssertTrue(error is CancellationError, "\(String(describing: error))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    // spectra-scenario: file-translation / A document is translated or not / a model name from the answer
+    func testOnlyAKnownModelNameIsPassedOn() async throws {
+        for (answered, expected) in [("SECRET sentence", "asked"), ("listed", "listed"), ("asked", "asked")] {
+            let server = try FakeHTTPServer { request in
+                request.path.contains("status")
+                    ? .init(status: 200, body: #"{"models":[{"id":"listed"}]}"#)
+                    : .init(
+                        status: 200,
+                        body: #"{"model":"\#(answered)","choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}"#)
+            }
+            defer { server.stop() }
+            let client = OmlxClient(
+                baseURL: URL(string: "http://127.0.0.1:\(server.port)")!, timeout: 30, configuredModel: "asked")
+            let result = try await client.complete(
+                prompt: "x", system: nil, model: nil, maxTokens: 1, temperature: 0, thinking: false)
+            XCTAssertEqual(result.model, expected)
+        }
+    }
+
     // spectra-scenario: file-translation / A document is translated / a text without pages
     func testATextWithoutFormFeedsIsDividedIntoParts() async throws {
         let paragraph = String(repeating: "word ", count: 300) + "\n\n"  // 1502 characters
@@ -137,7 +172,7 @@ final class TranslationTests: XCTestCase {
         let reply = try fields(result.reply)
         XCTAssertTrue(reply["pages"] is NSNull)
         XCTAssertEqual(reply["parts"] as? Int, 3)
-        XCTAssertTrue(result.html?.contains("<h2>Part 3</h2>") ?? false)
+        XCTAssertEqual(try headings(result.html), ["Part 1", "Part 2", "Part 3"])
     }
 
     // spectra-scenario: file-translation / A document is translated / a long page and an empty one
@@ -205,8 +240,10 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(reply["failed"] as? [String], ["1", "4"])
         XCTAssertEqual(reply["cut_off"] as? [String], ["3"])
         let html = try XCTUnwrap(result.html)
-        XCTAssertEqual(html.components(separatedBy: "Not translated: oMLX returned HTTP 400").count, 3)
-        XCTAssertEqual(html.components(separatedBy: "Cut off: the end is missing.").count, 2)
+        let pages = html.components(separatedBy: "<h2>").dropFirst()
+        XCTAssertEqual(
+            pages.map { $0.contains("Not translated: oMLX returned HTTP 400") }, [true, false, false, true, false])
+        XCTAssertEqual(pages.map { $0.contains("Cut off: the end is missing.") }, [false, false, true, false, false])
         XCTAssertTrue(html.contains("T:good") && html.contains("T:end SECRET"))
         XCTAssertFalse(result.reply.contains("SECRET"))
     }
@@ -397,7 +434,7 @@ final class TranslationTests: XCTestCase {
                 baseURL: URL(string: "http://127.0.0.1:1")!, authToken: nil,
                 environment: value.map { ["OMLX_TIMEOUT": $0] } ?? [:])
             XCTAssertEqual(clients.translation.session.configuration.timeoutIntervalForRequest, seconds)
-            XCTAssertGreaterThanOrEqual(clients.translation.session.configuration.timeoutIntervalForResource, seconds)
+            XCTAssertEqual(clients.translation.session.configuration.timeoutIntervalForResource, seconds)
         }
     }
 
@@ -420,7 +457,8 @@ final class TranslationTests: XCTestCase {
             ("為-3 與 -3", "-3", ["-3"]),
             ("95% CI [-0.45, 0.12] (-0.3)", "95% CI [0.45, 0.12] (0.3)", ["-0.45", "-0.3"]),
             ("ＣＯＶＩＤ-19, số-5, （2019）-7", "19, 5, 2019, 7", []),
-            ("［2019］-7", "2019 to 7", []), ("為−0.45", "0.45", ["-0.45"]), ("-0.45", "為−0.45", []),
+            ("［2019］-7 〈2019〉-7", "2019 to 7, 2019 to 7", []), ("N = １２", "N = 12", []), ("N = １２", "N = 13", ["12"]),
+            ("為−0.45", "0.45", ["-0.45"]), ("-0.45", "為−0.45", []),
             ("10-12 and COVID-19", "10–12 與 COVID-19", []), ("p < .05", "p < 0.05", [".05"]),
         ]
         for (original, translation, missing) in rows {

@@ -700,7 +700,6 @@ final class OmlxConnectorServer {
         let page = Translation.page(
             title: (files.input as NSString).lastPathComponent, language: language, model: model,
             parts: parts, outcomes: outcomes, hasPages: pages != nil)
-        try Task.checkCancellation()
         try TextFile.write(page, to: files.output)
 
         func labels(where matches: (Translation.Outcome) -> Bool) -> [String] {

@@ -243,7 +243,8 @@ enum Translation {
 
     /// Digits with points and commas between them, and a sign: `0.05`, `1,234`, `.05`, `-0.45`.
     private static func numbers(in text: String) -> [Number] {
-        let characters = Array(text)
+        // Chinese and Japanese texts can have the wide digits １２.
+        let characters = text.map { ("０"..."９").contains($0) ? Character("\($0.wholeNumberValue!)") : $0 }
         var found: [Number] = []
         var index = 0
         while index < characters.count {
@@ -270,7 +271,7 @@ enum Translation {
             // `pdftotext` writes a minus as a hyphen, a real minus or an en dash.
             let hasSign = start > 0 && "-−–－‐".contains(characters[start - 1])
             var sign = hasSign ? sign(after: start - 1, in: characters) : .none
-            // This one is a minus sign and never a hyphen.
+            // Where a hyphen is unclear, this one is a minus sign.
             if sign == .unclear, characters[start - 1] == "−" { sign = .minus }
             found.append(Number(digits: digits, sign: sign))
             index = end
@@ -286,7 +287,7 @@ enum Translation {
     private static func sign(after position: Int, in characters: [Character]) -> Sign {
         guard position > 0, let scalar = characters[position - 1].unicodeScalars.first else { return .minus }
         let before = characters[position - 1]
-        if isDigit(before) || ("０"..."９").contains(before) || ")]}）］｝】〕」』.".contains(before) { return .none }
+        if isDigit(before) || before == "." || scalar.properties.generalCategory == .closePunctuation { return .none }
         switch scalar.value {
         case 0x2E80...0x2FFF, 0x3005...0x3007, 0x3040...0xD7FF, 0xF900...0xFAFF, 0xFF66...0xFFDC, 0x20000...0x3FFFF:
             return .unclear
