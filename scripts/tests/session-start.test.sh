@@ -1,0 +1,54 @@
+#!/bin/bash
+# What the SessionStart hook says, and to whom. Runs the real hook with a stand-in for the
+# downloader, in a home folder of its own. No network.
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/plugin/hooks" "$WORK/plugin/bin" "$WORK/plugin/.claude-plugin"
+cp "$ROOT/plugin/hooks/session-start.sh" "$WORK/plugin/hooks/"
+echo '{"version": "9.9.9"}' > "$WORK/plugin/.claude-plugin/plugin.json"
+# DOES: current (nothing to do), install, fail
+cat > "$WORK/plugin/bin/fetch-release-binary.sh" <<'STUB'
+case "$DOES" in
+    install) mkdir -p "$HOME/bin"; printf '#!/bin/sh\n' > "$HOME/bin/$1"; chmod +x "$HOME/bin/$1"
+             echo "$1: installed v$2 (checksum + Developer ID verified)" >&2; echo "$2" ;;
+    fail)    echo "$1: release \"v$2\" not found — install manually" >&2; [ -x "$HOME/bin/$1" ] && exit 0; exit 1 ;;
+    *)       echo "$2" ;;
+esac
+STUB
+
+PASSED=0 FAILED=0
+# expect <name> <DOES> <on|off the PATH> <text the user sees, or "nothing"> [text that must not be there]
+expect() {
+    local path="/usr/bin:/bin" output shown
+    [ "$3" = on ] && path="$WORK/home/bin:$path"
+    output=$(env -i HOME="$WORK/home" PATH="$path" DOES="$2" bash "$WORK/plugin/hooks/session-start.sh" 2>"$WORK/err")
+    local code=$?
+    shown=nothing
+    [ -z "$output" ] || shown=$(printf '%s' "$output" | python3 -I -c '
+import json, sys
+reply = json.load(sys.stdin)
+assert list(reply) == ["systemMessage"], reply
+print(reply["systemMessage"])') || shown="not the JSON that Claude Code shows to the user: $output"
+    if [ "$code" = 0 ] && [[ "$shown" == *"$4"* ]] && { [ -z "${5:-}" ] || [[ "$shown" != *"$5"* ]]; } && [ ! -s "$WORK/err" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        FAILED=$((FAILED + 1)); echo "  FAIL — $1 (exit $code): $shown $(cat "$WORK/err")"
+    fi
+}
+
+echo "the session-start hook"
+if [ "$(uname -m)" != arm64 ]; then echo "  not an Apple silicon Mac: the hook does nothing"; exit 0; fi
+fresh() { rm -rf "$WORK/home"; mkdir -p "$WORK/home"; }
+fresh; expect "a failed first install is reported"         fail    on  'release "v9.9.9" not found'
+fresh; expect "a first install is reported"                install on  "installed v9.9.9" "not on your PATH"
+       expect "nothing to do, nothing to say"              current on  nothing
+       expect "an update is reported"                      install on  "installed v9.9.9"
+       expect "a failed update keeps the old one quietly"  fail    on  nothing
+fresh; expect "a first install off the PATH says so"       install off "not on your PATH"
+       expect "and says it only once"                      current off nothing
+echo "  $PASSED passed, $FAILED failed"
+[ "$FAILED" = 0 ] && [ "$PASSED" = 7 ]

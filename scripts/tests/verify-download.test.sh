@@ -16,6 +16,7 @@ TEAM_ID="6W377FS7BS"
 PASS=0
 FAIL=0
 SKIP=0
+NOT_RUN=0
 
 # A skipped case used to exit 0 like a passing one, which hid the single most important
 # assertion in this file: the positive case is what caught a requirement string that
@@ -25,6 +26,12 @@ SKIP=0
 #
 # Skips are now counted and reported, and REQUIRE_FULL_SUITE=1 turns any skip into a
 # failure — which is what a release path should set.
+#
+# ONE CASE IS NOT COUNTED THAT WAY. It needs an Apple Development certificate, which the Mac
+# that makes the releases does not have to have; with it counted as a skip,
+# REQUIRE_FULL_SUITE=1 refused every release there. It is reported as not run, and
+# REQUIRE_APPLE_DEVELOPMENT=1 makes it required.
+not_run() { echo "  n/a  — $1"; NOT_RUN=$((NOT_RUN + 1)); }
 skip() { echo "  SKIP — $1"; SKIP=$((SKIP + 1)); }
 
 check() {  # check <description> <expected: pass|refuse> <candidate> <sumfile>
@@ -46,13 +53,13 @@ check() {  # check <description> <expected: pass|refuse> <candidate> <sumfile>
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/verify-download-test-XXXXXX")
 # THE ACCOUNTING RUNS IN THE EXIT TRAP, for the reason eval-checks.test.sh gives: a count at
 # the bottom of the file guards nothing that exits early. Round 6 put it at the bottom.
-EXPECTED_CASES=10   # PASS + FAIL + SKIP: the positive case needs DEVELOPER_ID, so a skip is legitimate here
+EXPECTED_CASES=10   # PASS + FAIL + SKIP + NOT_RUN: the positive case needs DEVELOPER_ID, so a skip is legitimate here
 finish_suite() {
     rm -rf "$TMP"
     echo
-    echo "  $PASS passed, $FAIL failed, $SKIP skipped"
-    if [ $((PASS + FAIL + SKIP)) -ne "$EXPECTED_CASES" ]; then
-        echo "  FAIL — suite ran $((PASS + FAIL + SKIP)) case(s), expected $EXPECTED_CASES; a case was added, removed, or exited early."
+    echo "  $PASS passed, $FAIL failed, $SKIP skipped, $NOT_RUN not run here"
+    if [ $((PASS + FAIL + SKIP + NOT_RUN)) -ne "$EXPECTED_CASES" ]; then
+        echo "  FAIL — suite ran $((PASS + FAIL + SKIP + NOT_RUN)) case(s), expected $EXPECTED_CASES; a case was added, removed, or exited early."
         FAIL=$((FAIL + 1))
     fi
     if [ "$SKIP" -gt 0 ] && [ "${REQUIRE_FULL_SUITE:-}" = "1" ]; then
@@ -160,8 +167,11 @@ TeamIdentifier=$TEAM_ID" "$TMP/forged" 2>/dev/null; then
             check "refuses an Apple Development cert from the same team" \
                 refuse "$TMP/appledev" "$TMP/appledev.sha256"
         fi
+    elif [ "${REQUIRE_APPLE_DEVELOPMENT:-}" = "1" ]; then
+        echo "  FAIL — REQUIRE_APPLE_DEVELOPMENT=1 and the keychain has no Apple Development identity"
+        FAIL=$((FAIL + 1))
     else
-        skip "Apple Development case needs an Apple Development identity in the keychain"
+        not_run "Apple Development case needs an Apple Development identity in the keychain"
     fi
 
     if [ -n "${DEVELOPER_ID:-}" ]; then

@@ -31,26 +31,33 @@ if [[ -f "$PLUGIN_JSON" ]]; then
         | head -1 | cut -d'"' -f4 || true)
 fi
 
-# stdout carries the resolved version; everything the fetcher wants to tell the user is
-# already on stderr, which is where a hook's messages belong.
-VERSION=$(bash "$PLUGIN_ROOT/bin/fetch-release-binary.sh" "$BINARY_NAME" "$DESIRED_VERSION")
-FETCH_STATUS=$?
+# What this hook prints on stdout goes to Claude, in every session, and its stderr is shown to
+# nobody when it succeeds. So it is silent when there is nothing to say, and otherwise answers
+# with `systemMessage`, which Claude Code shows to the user and not to the model.
+tell_user() {
+    local text=$1
+    text=${text//\\/\\\\}; text=${text//\"/\\\"}; text=${text//$'\n'/\\n}
+    printf '{"systemMessage":"%s"}\n' "$(printf '%s' "$text" | tr -d '\000-\037')"
+}
 
-if [[ $FETCH_STATUS -ne 0 || ! -x "$BINARY" ]]; then
-    # The fetcher has already said why on stderr. Nothing is installed, and nothing that
-    # was working got destroyed.
+HAD_IT=false; [[ -x "$BINARY" ]] && HAD_IT=true
+SAID=$(bash "$PLUGIN_ROOT/bin/fetch-release-binary.sh" "$BINARY_NAME" "$DESIRED_VERSION" 2>&1 >/dev/null)
+
+if [[ ! -x "$BINARY" ]]; then
+    tell_user "${SAID:-$BINARY_NAME could not be installed}"
     exit 0
 fi
 
+MESSAGE=""
+[[ "$SAID" == *": installed v"* ]] && MESSAGE="$SAID"
+
 # Installed but unreachable is the failure mode people misread as "it didn't install".
-# Check once and say the actual fix.
+# Say it once, when the command arrives, and not in every session after that.
 case ":$PATH:" in
-    *":$INSTALL_DIR:"*)
-        echo "✓ $BINARY_NAME v${VERSION:-unknown} installed: $BINARY"
-        ;;
-    *)
-        echo "✓ $BINARY_NAME v${VERSION:-unknown} installed: $BINARY"
-        echo "  ⚠ $INSTALL_DIR is not on your PATH, so typing \`$BINARY_NAME\` will not find it."
-        echo "    Add it: echo 'export PATH=\"\$HOME/bin:\$PATH\"' >> ~/.zshrc"
-        ;;
+    *":$INSTALL_DIR:"*) ;;
+    *) $HAD_IT || MESSAGE="$MESSAGE
+$INSTALL_DIR is not on your PATH, so typing $BINARY_NAME will not find it. Add it with: echo 'export PATH=\"\$HOME/bin:\$PATH\"' >> ~/.zshrc" ;;
 esac
+
+[[ -n "$MESSAGE" ]] && tell_user "$MESSAGE"
+exit 0
