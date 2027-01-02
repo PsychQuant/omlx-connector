@@ -17,6 +17,7 @@ Each file must be refused by the scanner, and each is refused by a **different**
 | `hooks/rogue-python-urlretrieve.sh` | unlisted paths are refused | no `curl`, no `chmod +x`, no `exec "$BINARY"` — three clauses walked around at once |
 | `hooks/linked-rogue.sh.symlink` | symlinks are enumerated | `find -type f` does not report a symlink as a file, so the path was never seen while staying perfectly executable. The `.symlink` suffix tells the harness to install it as a link rather than copy it |
 | `bin/omlx-connector-wrapper.sh hooks/session-start.sh` | list membership is exact | `in_list` was a substring test over the space-joined list, so a path equal to two adjacent entries joined by a space matched. This one is treated as a delegator and then only has to *mention* the fetcher |
+| `hooks/local-files.sh` | the contents of a pinned script are the ones that were read | none has; the clause is new. The script may run code, so its path alone must not be enough |
 
 ## Extending this
 

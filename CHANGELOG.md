@@ -11,6 +11,9 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   (#19)
 - The bundle for Claude Desktop has a field for the API key of oMLX. It is needed for an oMLX on
   another Mac; for the one on this Mac it can stay empty. (#22)
+- After a local tool got a file by its path, the plugin for Claude Code asks you before Claude opens
+  that file or the result in the same session. Where nobody can answer, it refuses. It needs
+  macOS 15, and it cannot notice every command. (#49)
 
 ### Changed
 
