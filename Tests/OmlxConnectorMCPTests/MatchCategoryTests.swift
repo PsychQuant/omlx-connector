@@ -40,7 +40,34 @@ final class MatchCategoryTests: XCTestCase {
                      "the rejected label must not win because the other two are unclear")
         XCTAssertEqual(match("This is an invalid request.", ["request", "valid request", "invalid request"]),
                        "invalid request")
-        XCTAssertEqual(match("I cannot say yes", ["no", "yes"]), "yes")
+        XCTAssertEqual(match("I know nothing but yes", ["no", "yes"]), "yes")
+    }
+
+    // spectra-scenario: answer-to-category / The model denies a category / replies that deny one
+    func testADeniedLabelIsNoAnswer() {
+        let kinds = ["complaint", "question", "praise"]
+        for reply in [
+            "Not a question, these are complaints.", "Not bugs. This isn't a question.", "It isn’t a question", "Neither question nor praised",
+            "I do not think that this is a \"question\"", "not **question**", "Category: not a question", "Das ist keine question",
+        ] { XCTAssertNil(match(reply, kinds), reply) }
+        for (reply, labels) in [
+            ("不是", ["是", "否"]), ("不對", ["對", "錯"]), ("不对。", ["对", "错"]), ("這不是垃圾郵件", ["垃圾郵件", "正常"]),
+            ("並非「垃圾郵件」", ["垃圾郵件", "正常"]), ("これはスパムではない", ["スパム", "普通"]), ("スパムじゃないです", ["スパム", "普通"]),
+            ("이것은 스팸이 아닙니다", ["스팸", "정상"]),
+        ] { XCTAssertNil(match(reply, labels), reply) }
+    }
+
+    func testADenialElsewhereDoesNotCount() {
+        XCTAssertEqual(match("No, this is a question", ["question", "praise"]), "question")
+        XCTAssertEqual(match("question (I could not find any praised thing)", ["question", "praise"]), "question")
+        XCTAssertEqual(match("It is a question. Not sure, though.", ["question", "praise"]), "question")
+        XCTAssertEqual(match("A notable question", ["question", "praise"]), "question")
+        XCTAssertEqual(match("非常可能是垃圾郵件", ["垃圾郵件", "正常"]), "垃圾郵件")
+        XCTAssertEqual(match("毫無疑問是垃圾郵件", ["垃圾郵件", "正常"]), "垃圾郵件")
+        XCTAssertEqual(match("沒錯，是垃圾郵件", ["垃圾郵件", "正常"]), "垃圾郵件")
+        XCTAssertEqual(match("Category: not spam", ["spam", "not spam"]), "not spam")
+        XCTAssertEqual(match("判斷為不是", ["是", "不是"]), "不是")
+        XCTAssertEqual(match("The answer is no", ["yes", "no"]), "no")
     }
 
     func testTheClosestSpellingWins() {

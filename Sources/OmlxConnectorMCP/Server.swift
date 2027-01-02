@@ -168,7 +168,10 @@ final class OmlxConnectorServer {
                         "categories": .object([
                             "type": .string("array"),
                             "items": .object(["type": .string("string")]),
-                            "description": .string("Candidate categories. At least two.")
+                            "description": .string(
+                                "Candidate categories. At least two. In a language without spaces, "
+                                    + "use words of two characters or more: one character is also "
+                                    + "found inside other words.")
                         ]),
                         "model": .object([
                             "type": .string("string"),
@@ -436,9 +439,8 @@ final class OmlxConnectorServer {
     /// request" resolved to `bug`, so the eval harness's accuracy signal scored a wrong answer
     /// as correct (issue #1, round-4 verify). A reply that names two options has not chosen
     /// one: that is `matched: false`, which is also the right outcome for an honest refusal
-    /// that names the options it rejects. What this still cannot do is read a "not": "not X; Y"
-    /// yields an unmatched row, which is the safe direction, but "not X" alone, or with a Y in
-    /// another form such as a plural, yields X.
+    /// that names the options it rejects. A label that the reply denies is no answer either (see
+    /// `isDenied`), so "not X, these are Ys" gives none, and not X.
     static func matchCategory(_ raw: String, in categories: [String]) -> String? {
         let decoration = CharacterSet.whitespacesAndNewlines.union(
             CharacterSet(charactersIn: ".。!！?？,，、:：;；\"'“”‘’`*_~「」『』（）()〔〕[]【】《》〈〉{}"))
@@ -470,9 +472,37 @@ final class OmlxConnectorServer {
             }
         }.map(\.label)
         if Set(named.map { $0.lowercased() }).count == 1 {
+            let denied = found.contains { candidate in
+                named.contains(candidate.label) && candidate.places.contains { isDenied($0.range, in: raw) }
+            }
+            if denied { return nil }
             return named.first { raw.contains($0) } ?? named[0]  // the same label in two spellings
         }
         return nil
+    }
+
+    /// Whether the clause says that the label does not apply. This looks for a word, and does not
+    /// understand the sentence: "I cannot rule out spam" counts too. The reply then has no
+    /// category, which the caller can see. A wrong category it could not (#55, #56).
+    private static func isDenied(_ label: Range<String.Index>, in text: String) -> Bool {
+        let ends = CharacterSet.newlines.union(CharacterSet(charactersIn: ".。!！?？,，、:：;；—–…()（）\"“”「」『』"))
+        func isEnd(_ character: Character) -> Bool { character.unicodeScalars.allSatisfy(ends.contains) }
+        // What encloses or decorates the label itself ends no clause: not "bug".
+        let quotes = CharacterSet(charactersIn: "\"“”「」『』()（）*`_' ")
+        var start = label.lowerBound
+        while start > text.startIndex,
+            text[text.index(before: start)].unicodeScalars.allSatisfy(quotes.contains) { start = text.index(before: start) }
+        var end = label.upperBound
+        while end < text.endIndex, text[end].unicodeScalars.allSatisfy(quotes.contains) { end = text.index(after: end) }
+        let before = text[..<start].split(omittingEmptySubsequences: false, whereSeparator: isEnd).last ?? ""
+        let after = text[end...].split(omittingEmptySubsequences: false, whereSeparator: isEnd).first ?? ""
+        func has(_ pattern: String, _ part: Substring) -> Bool {
+            part.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        return has(#"\b(not|no|non|never|neither|nor|without|cannot|\w+n['’]t|nicht|kein\w*|ne|pas|nunca|não|nem)\b"#, before)
+            || has("不(?![過过僅仅只])|非(?!常)|[沒没未]|[無无](?!疑)|否定", before)
+            // In Japanese and Korean the denial follows.
+            || has("^(では|じゃ|で)(ない|なく|ありません|無い)|^(이|가|은|는)? ?(아니|아닙|아닌)", after)
     }
 
     private static func places(of label: String, in text: String) -> [(range: Range<String.Index>, isWholeWord: Bool)] {

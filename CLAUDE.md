@@ -436,7 +436,9 @@ run the three that need one, in this order:
 ```bash
 make ping           # the server answers and the MCP side sees its models
 make test-headed    # the interactive path, driven through a PTY
-# then one real tool call by hand
+# then one real tool call by hand, without a client:
+.build/debug/OmlxConnectorMCP --call local_complete '{"prompt":"Say hi"}'
+# Over MCP the input has to stay open until the answer is there: the server ends with its input.
 ```
 
 This is a human checklist and is named as one — nothing invokes it. `make test-headed` in

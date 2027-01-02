@@ -265,7 +265,7 @@ code:
 ---
 ### Requirement: The key comes from OMLX_TOKEN or from oMLX
 
-The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not set or blank, it SHALL use `auth.api_key` from the settings of oMLX, but only when the configured address is the one that oMLX itself connects to with those settings: `http`, the host in `server.host` and the port in `server.port`, or `127.0.0.1` and 8000 when they name none. Of several hosts the first counts. A wildcard, `localhost`, or `https` turned on in oMLX stands for `127.0.0.1`. Any other spelling of this machine SHALL NOT get that key: another program can listen there. Settings that are missing, that cannot be used, or that the JSON parser of oMLX could read differently SHALL count as no key. When `OMLX_TOKEN` contains a character outside the visible ASCII characters (`!` to `~`), the server SHALL stop at startup with exit status 2 and a message that names `OMLX_TOKEN`. The message SHALL NOT contain the value.
+The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not set or blank, or is the text `${user_config.api_key}`, which a host can pass on for an empty field of the bundle, it SHALL use `auth.api_key` from the settings of oMLX, but only when the configured address is the one that oMLX itself connects to with those settings: `http`, the host in `server.host` and the port in `server.port`, or `127.0.0.1` and 8000 when they name none. Of several hosts the first counts. A wildcard, `localhost`, or `https` turned on in oMLX stands for `127.0.0.1`. Any other spelling of this machine SHALL NOT get that key: another program can listen there. Settings that are missing, that cannot be used, or that the JSON parser of oMLX could read differently SHALL count as no key. When `OMLX_TOKEN` contains a character outside the visible ASCII characters (`!` to `~`), the server SHALL stop at startup with exit status 2 and a message that names `OMLX_TOKEN`. The message SHALL NOT contain the value.
 
 #### Scenario: OMLX_TOKEN has a value
 
@@ -302,6 +302,12 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 | `http://127.0.0.1:8000` | port 9000, key `k` | none |
 | `http://127.0.0.1:8000` | no file, no key, an empty key, a key with a space, or not JSON | none |
 
+##### Example: the empty field of the bundle
+
+- **GIVEN** the bundle for Claude Desktop, whose manifest has an optional field for the key, marked as sensitive, that is passed on as `OMLX_TOKEN`
+- **WHEN** `OMLX_TOKEN` is empty, blank, or `${user_config.api_key}`
+- **THEN** it counts as not set
+
 ##### Example: the key reaches the request
 
 - **GIVEN** a server on 127.0.0.1 that records the requests, settings of oMLX with its port and the key `secret-7f3a`, and no `OMLX_TOKEN`
@@ -319,8 +325,6 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 - **WHEN** the key is read
 - **THEN** the error message contains `OMLX_TOKEN`, and contains neither `sec` followed by a line break nor `ret`
 
----
-
 ##### Example: the program ends
 
 - **GIVEN** `OMLX_TOKEN` is `sec`, a line break and `ret`
@@ -337,3 +341,17 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 - **GIVEN** a server on 127.0.0.1 that records the requests, and `OMLX_TOKEN` is `secret-7f3a`
 - **WHEN** the program is started with `--ping`
 - **THEN** the request has the header `Authorization: Bearer secret-7f3a`, and the output does not contain the key
+
+<!-- @trace
+source: idd-50-tool-behaviour
+updated: 2027-01-02
+code:
+  - .spectra.yaml
+  - mine/specs/answer-to-category/spec.md
+  - mine/specs/file-delegation/spec.md
+  - mine/specs/server-model-choice/spec.md
+  - mine/tasks.md
+  - mine/proposal.md
+  - mine/specs/server-command-line/spec.md
+  - mine/specs/server-credential/spec.md
+-->

@@ -9,6 +9,8 @@ enum OmlxConfig {
 
     /// What `mcpb/manifest.json` puts in `OMLX_BASE_URL` before the host expands it.
     static let bundlePlaceholder = "${user_config.base_url}"
+    /// The same for `OMLX_TOKEN` (#22).
+    static let bundleKeyPlaceholder = "${user_config.api_key}"
 
     /// Resolved base URL, refusing non-loopback hosts unless explicitly permitted.
     ///
@@ -109,7 +111,7 @@ enum OmlxConfig {
     ) throws -> String? {
         guard
             let value = environment["OMLX_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !value.isEmpty
+            !value.isEmpty, value != bundleKeyPlaceholder  // an empty field of the bundle
         else { return nil }
         guard value.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else {
             throw OmlxError.invalidConfiguration(
@@ -198,6 +200,7 @@ enum OmlxError: LocalizedError {
     case requestFailed(_ what: String)
     case emptyResponse
     case noModelsAvailable
+    case noTextModel
 
     var errorDescription: String? {
         switch self {
@@ -224,7 +227,7 @@ enum OmlxError: LocalizedError {
                 """
         case .timedOut(let baseURL, let seconds):
             return """
-                oMLX at \(baseURL) did not answer within \(String(format: "%g", seconds)) seconds. \
+                oMLX at \(baseURL) did not answer within \(shown(seconds)) seconds. \
                 It may be busy, or a text too long for it. Set OMLX_TIMEOUT to a larger number of \
                 seconds, or use a shorter text.
                 """
@@ -283,11 +286,19 @@ enum OmlxError: LocalizedError {
             return "oMLX returned no content. The model may have produced only reasoning output; try raising max_tokens."
         case .noModelsAvailable:
             return "The oMLX server reports no available models. Download one first, or set OMLX_MODEL."
+        case .noTextModel:
+            return "None of the models on the oMLX server looks like one for text: OCR, speech and hidden "
+                + "models are not chosen. Name a model in the call, or set OMLX_MODEL."
         }
     }
 }
 
 extension OmlxError: TrustedErrorMessage {}
+
+/// A time limit as it was set: `%g` would write 1,000,001 as 1e+06.
+private func shown(_ seconds: TimeInterval) -> String {
+    Int(exactly: seconds).map(String.init) ?? String(seconds)
+}
 
 // MARK: - Wire types
 
@@ -351,6 +362,26 @@ struct ModelInfo: Sendable {
     let contextWindow: Int?
     let loaded: Bool
     let type: String?
+    /// The `model_type` in the files of the model, such as `glm_ocr`.
+    var configType: String?
+    /// The user marked it in oMLX, as a favorite or to stay loaded.
+    var isMarked = false
+    var isHidden = false
+
+    /// Whether a text can be given to it without being asked to. `type` tells speech models
+    /// apart, but an OCR model is a `vlm`, as is a general model that also reads images (#50).
+    var isForText: Bool {
+        !isHidden && ["llm", "vlm", nil].contains(type)
+            && !(configType ?? "").lowercased().contains("ocr") && !id.lowercased().contains("ocr")
+    }
+
+    /// The model for a call that names none: one that the user marked, and above all one that is
+    /// in memory, because loading takes time. Else the first one.
+    static func choice(from models: [ModelInfo]) -> ModelInfo? {
+        let usable = models.filter(\.isForText)
+        return usable.first { $0.loaded && $0.isMarked } ?? usable.first(where: \.loaded)
+            ?? usable.first(where: \.isMarked) ?? usable.first
+    }
 }
 
 /// Outcome of a completion, with reasoning kept separate from the answer.
@@ -430,7 +461,10 @@ actor OmlxClient: OmlxClienting {
                 id: id,
                 contextWindow: row["max_context_window"] as? Int,
                 loaded: (row["loaded"] as? Bool) ?? false,
-                type: row["model_type"] as? String
+                type: row["model_type"] as? String,
+                configType: row["config_model_type"] as? String,
+                isMarked: row["is_favorite"] as? Bool == true || row["pinned"] as? Bool == true,
+                isHidden: row["is_hidden"] as? Bool == true
             )
         }
     }
@@ -520,9 +554,8 @@ actor OmlxClient: OmlxClienting {
         if let cachedFallbackModel { return cachedFallbackModel }
 
         let models = try await listModels()
-        // Prefer a model already in memory — it avoids a cold start entirely.
-        let choice = models.first(where: { $0.loaded }) ?? models.first
-        guard let id = choice?.id else { throw OmlxError.noModelsAvailable }
+        guard !models.isEmpty else { throw OmlxError.noModelsAvailable }
+        guard let id = ModelInfo.choice(from: models)?.id else { throw OmlxError.noTextModel }
         cachedFallbackModel = id
         return id
     }
