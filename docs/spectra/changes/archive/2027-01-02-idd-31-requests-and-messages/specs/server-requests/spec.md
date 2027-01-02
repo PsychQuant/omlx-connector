@@ -70,7 +70,7 @@ Every request that fails SHALL end as an error of that call, and its message SHA
 
 - **GIVEN** a request that ends with no data, no response and no error
 - **WHEN** its outcome is read
-- **THEN** it is an error that says that the answer was empty
+- **THEN** it is an error, and the call says that the system reported neither
 
 #### Scenario: No server answers
 

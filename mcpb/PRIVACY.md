@@ -30,8 +30,8 @@ file that could be edited by accident:
 
 ```
 Refusing to send content to non-loopback host 'example.com'. This server exists so
-that content stays on this machine. If 'example.com' is a machine you own and you
-intend to send content there, set OMLX_ALLOW_REMOTE=1.
+that content stays on this machine. If 'example.com' is a machine you own, forward a
+port of this machine to it over SSH and use that address: [...]
 ```
 
 A host counts as this machine only in these spellings: `127.0.0.1` (or another 127.x.x.x

@@ -319,6 +319,16 @@ final class AuthTokenRequestTests: XCTestCase {
         for hidden in [Self.key, "u:p", "/in"] { XCTAssertFalse(message.contains(hidden), message) }
     }
 
+    func testHidingTheKeyTakesNoTimeOnAnyText() {
+        // `\\n` in raw JSON is a line break or a backslash before the first character of this key.
+        let start = Date()
+        for key in ["nnn\"k", "bbfr", "x"] {
+            _ = sanitizeErrorMessage(String(repeating: #"\n\b"#, count: 20_000) + "nn", hiding: key)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertEqual(sanitizeErrorMessage(#"a \nnk z"#, hiding: "nk"), #"a \n[API key] z"#)
+    }
+
     // spectra-scenario: server-credential / oMLX repeats the key in an error / other spellings of the key
     func testOtherSpellingsOfTheKeyAreCleaned() async throws {
         let key = #"se"c\r/et"#

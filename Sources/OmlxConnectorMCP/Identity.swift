@@ -38,7 +38,9 @@ enum MCPIdentity {
 
         ENVIRONMENT
           OMLX_BASE_URL     oMLX server base URL (default: \(OmlxConfig.defaultBaseURL))
-                            Non-loopback hosts are refused unless OMLX_ALLOW_REMOTE=1.
+                            Only the scheme, host and port: a path other than /v1 is
+                            refused. Non-loopback hosts are refused unless
+                            OMLX_ALLOW_REMOTE=1.
           OMLX_ALLOW_REMOTE Set to 1 to permit a non-loopback host. Only do this for a
                             machine you control; the privacy guarantee is that content
                             stays on hardware you own. An SSH forward to a port on this

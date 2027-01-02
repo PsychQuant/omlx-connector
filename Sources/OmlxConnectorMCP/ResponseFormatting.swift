@@ -40,17 +40,23 @@ func sanitizeErrorMessage(_ raw: String, hiding key: String? = nil) -> String {
 }
 
 /// Finds the key as it is and as raw JSON can write it: any character as `\\u0041`, some with a
-/// backslash before them, and control characters in between, which are written out there. A
-/// regular expression compares code units, so a combining mark after the key does not hide it.
+/// backslash before them, and up to eight control characters in between, which are written out
+/// there. A regular expression compares code units, so a combining mark after the key does not
+/// hide it. No text may fit the pattern in two ways: with a key that begins with `n`, the many
+/// readings of a long run of `\\n` took minutes. Hence the possessive `+`, and the backslash only
+/// where JSON writes one.
 private func patternForKey(_ key: String) -> String {
-    let writtenControl = #"(?:\\(?:[bfnrt]|u00(?:[0189][0-9A-Fa-f]|7[Ff])))*"#
-    return key.unicodeScalars.map { scalar in
+    let writtenControl = #"(?:\\(?:[bfnrt]|u00(?:[0189][0-9A-Fa-f]|7[Ff]))){0,8}+"#
+    let asJSON = key.unicodeScalars.map { scalar in
         let hex = String(format: "%04x", scalar.value).map { digit in
             digit.isLetter ? "[\(digit)\(digit.uppercased())]" : String(digit)
         }.joined()
         let plain = NSRegularExpression.escapedPattern(for: String(scalar))
-        return #"(?:\\u\#(hex)|\\?\#(plain))"#
+        let backslash = #""\/"#.unicodeScalars.contains(scalar) ? #"\\?"# : ""
+        return #"(?:\\u\#(hex)|\#(backslash)\#(plain))"#
     }.joined(separator: writtenControl)
+    // As it is, first: a key with `\r` in it would lose that to the control characters.
+    return "\(NSRegularExpression.escapedPattern(for: key))|\(asJSON)"
 }
 
 /// Render an error for display, trusting only messages we authored.

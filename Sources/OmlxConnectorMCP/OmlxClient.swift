@@ -564,7 +564,9 @@ actor OmlxClient: OmlxClienting {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await answer(to: req)
+            (data, response) = try await session.answer(to: req)
+        } catch is NoAnswer {
+            throw OmlxError.requestFailed("the system reported neither an answer nor an error")
         } catch let urlError as URLError {
             // The overwhelmingly common failure is "the server isn't running", and
             // URLError's own message does not say so. Translate before it reaches
@@ -607,33 +609,13 @@ actor OmlxClient: OmlxClienting {
 
     /// What an error answer says, as far as it can be read.
     func errorText(of data: Data) -> String {
-        let detail = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
-            ?? String(decoding: data, as: UTF8.self)
-        let message = sanitizeErrorMessage(detail, hiding: authToken)
-        return message.allSatisfy(\.isWhitespace) ? "no response body" : message
-    }
-
-    /// What `URLSession.data(for:)` does, without its trap. That method ends the program when
-    /// the system reports neither an answer nor an error, which has happened after a redirect
-    /// (#57). Here it is an error of this one call.
-    private func answer(to request: URLRequest) async throws -> (Data, URLResponse) {
-        let running = RunningTask()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let task = session.dataTask(with: request) { data, response, error in
-                    continuation.resume(with: Self.outcome(data, response, error))
-                }
-                running.start(task)
-            }
-        } onCancel: {
-            running.cancel()
+        let named = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
+        // Without a text in the usual place, the whole answer can still say something.
+        for detail in [named, String(decoding: data, as: UTF8.self)].compactMap({ $0 }) {
+            let message = sanitizeErrorMessage(detail, hiding: authToken)
+            if !message.allSatisfy(\.isWhitespace) { return message }
         }
-    }
-
-    static func outcome(_ data: Data?, _ response: URLResponse?, _ error: Error?) -> Result<(Data, URLResponse), Error> {
-        if let error { return .failure(error) }
-        guard let response else { return .failure(OmlxError.emptyResponse) }
-        return .success((data ?? Data(), response))
+        return "no response body"
     }
 
     /// Why `address` answered with 401, as far as this side can know.
@@ -649,28 +631,6 @@ actor OmlxClient: OmlxClienting {
                     + "address of oMLX itself.", source: keySource)
         }
         return .apiKeyRefused(baseURL: configured, source: keySource)
-    }
-}
-
-/// The task of one call, so that cancelling the call stops it, whichever comes first.
-private final class RunningTask: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: URLSessionTask?
-    private var isCancelled = false
-
-    func start(_ task: URLSessionTask) {
-        lock.withLock {
-            self.task = task
-            if isCancelled { task.cancel() }
-        }
-        task.resume()
-    }
-
-    func cancel() {
-        lock.withLock {
-            isCancelled = true
-            task?.cancel()
-        }
     }
 }
 

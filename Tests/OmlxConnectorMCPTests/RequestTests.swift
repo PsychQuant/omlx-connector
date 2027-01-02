@@ -1,5 +1,7 @@
+import OmlxConnectorCore
 import XCTest
 
+@testable import OmlxClaude
 @testable import OmlxConnectorMCP
 
 /// What a request makes of an address, an empty answer and a cancelled call.
@@ -33,28 +35,33 @@ final class RequestTests: XCTestCase {
 
     // spectra-scenario: server-requests / oMLX answers with an error / an answer without text
     func testAnErrorWithoutTextSaysSo() async throws {
-        for body in ["", " \r\n", #"{"error":{"message":""}}"#] {
+        for body in ["", " \r\n", "\n"] {
             let server = try FakeHTTPServer { _ in .init(status: 500, body: body) }
             defer { server.stop() }
             let text = await failure(server)
             XCTAssertTrue(text.contains("500") && text.contains("no response body"), "\(body): \(text)")
         }
+        let coded = try FakeHTTPServer { _ in .init(status: 500, body: #"{"error":{"message":"","code":"model_not_found"}}"#) }
+        defer { coded.stop() }
+        let text = await failure(coded)
+        XCTAssertTrue(text.contains("model_not_found"), text)
+
         // Not UTF-8: shown as far as it can be read.
         let client = OmlxClient(baseURL: URL(string: "http://127.0.0.1:1")!, timeout: 5)
-        let text = await client.errorText(of: Data([0x62, 0x61, 0x64, 0xFF, 0x21]))
-        XCTAssertEqual(text, "bad\u{FFFD}!")
+        let readable = await client.errorText(of: Data([0x62, 0x61, 0x64, 0xFF, 0x21]))
+        XCTAssertEqual(readable, "bad\u{FFFD}!")
     }
 
     // spectra-scenario: server-requests / The system reports nothing / neither an answer nor an error
     func testNeitherAnAnswerNorAnErrorIsAnError() {
         // The system did report this after a redirect, and `URLSession.data(for:)` ends the program then.
-        guard case .failure(OmlxError.emptyResponse) = OmlxClient.outcome(nil, nil, nil) else {
+        guard case .failure(let none) = URLSession.outcome(nil, nil, nil), none is NoAnswer else {
             return XCTFail("has to be an error")
         }
-        guard case .failure(let error) = OmlxClient.outcome(nil, nil, URLError(.timedOut)) else { return XCTFail("timeout") }
+        guard case .failure(let error) = URLSession.outcome(nil, nil, URLError(.timedOut)) else { return XCTFail("timeout") }
         XCTAssertEqual((error as? URLError)?.code, .timedOut)
         let response = URLResponse()
-        guard case .success(let (data, _)) = OmlxClient.outcome(nil, response, nil) else { return XCTFail("no data") }
+        guard case .success(let (data, _)) = URLSession.outcome(nil, response, nil) else { return XCTFail("no data") }
         XCTAssertTrue(data.isEmpty)
     }
 
@@ -85,6 +92,8 @@ final class RequestTests: XCTestCase {
     // spectra-scenario: server-requests / No server answers / the advice for a forwarded port
     // spectra-scenario: server-requests / The host is another machine / the advice for a machine of the user
     func testTheMessagesNameTheForward() {
+        let launcher = LaunchError.nonLoopbackRefused(host: "gpu.lan", url: "http://gpu.lan:8000").errorDescription ?? ""
+        XCTAssertTrue(launcher.contains("over SSH") && launcher.contains("travel unencrypted"), launcher)
         let unreachable = OmlxError.serverUnreachable(baseURL: "http://127.0.0.1:18000").errorDescription ?? ""
         XCTAssertTrue(unreachable.contains("SSH forward") && unreachable.contains("oMLX base URL"), unreachable)
         let remote = OmlxError.nonLoopbackRefused(host: "gpu.lan").errorDescription ?? ""
