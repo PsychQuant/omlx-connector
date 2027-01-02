@@ -67,10 +67,9 @@ The build SHALL look for `libswiftCompatibilitySpan.dylib` in the `lib/swift-*/m
 source: idd-44-one-toolchain
 updated: 2027-01-02
 code:
-  - mine/proposal.md
-  - mine/specs/release-binary/spec.md
-  - .spectra.yaml
-  - mine/tasks.md
+  - scripts/build-binary.sh
+tests:
+  - scripts/tests/build-binary.test.sh
 -->
 
 ---
