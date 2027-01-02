@@ -39,6 +39,13 @@ enum OmlxConfig {
             throw OmlxError.invalidConfiguration(
                 "OMLX_BASE_URL has to start with http:// or https://: \(displayAddress(url))")
         }
+        // Requests go to fixed paths, so any other path was dropped without a word (#31). `/v1`
+        // is what other programs want there. The path is not shown: it can hold a token.
+        guard ["", "/", "/v1", "/v1/"].contains(url.path(percentEncoded: true)) else {
+            throw OmlxError.invalidConfiguration(
+                "OMLX_BASE_URL has a path. This server uses only the scheme, host and port: "
+                    + "\(displayAddress(url)). An oMLX behind a path prefix cannot be reached.")
+        }
         // Three verdicts, as the launcher reads them. The opt-in covers `.remote` only: an
         // ambiguous spelling is not a machine the operator can vouch for, since the address
         // checked and the address reached are decided by different parsers. Asking only
@@ -76,7 +83,8 @@ enum OmlxConfig {
     /// means that machine, and a proxy set in the system could carry the request elsewhere. Nor
     /// does it lead from `https` to `http` there: the text would go out unencrypted (#66).
     static func permitsRedirect(to target: URL, base: URL) -> Bool {
-        guard let host = LoopbackPolicy.writtenHost(of: target),
+        guard ["http", "https"].contains(target.scheme?.lowercased()),
+            let host = LoopbackPolicy.writtenHost(of: target),
             let configuredHost = LoopbackPolicy.writtenHost(of: base)
         else { return false }
         if isLoopback(configuredHost) { return isLoopback(host) }
@@ -206,8 +214,11 @@ enum OmlxError: LocalizedError {
         case .nonLoopbackRefused(let host):
             return """
                 Refusing to send content to non-loopback host '\(host)'. This server exists so \
-                that content stays on this machine. If '\(host)' is a machine you own and you \
-                intend to send content there, set OMLX_ALLOW_REMOTE=1.
+                that content stays on this machine. If '\(host)' is a machine you own, forward a \
+                port of this machine to it over SSH and use that address: the README says how, \
+                under "Using an oMLX on another Mac you own". OMLX_ALLOW_REMOTE=1 permits the \
+                host itself, but then the address has to start with https:// for the text and \
+                the API key to be encrypted.
                 """
         case .ambiguousAddress(let host):
             return """
@@ -220,7 +231,9 @@ enum OmlxError: LocalizedError {
         case .serverUnreachable(let baseURL):
             return """
                 No oMLX server responding at \(baseURL). Start it with `open -a oMLX` (or \
-                `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL.
+                `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL, or \
+                "oMLX base URL" in the settings of the extension in Claude Desktop. If the port is \
+                an SSH forward to another machine, check that the forward is running.
                 """
         case .timedOut(let baseURL, let seconds):
             return """
@@ -551,7 +564,7 @@ actor OmlxClient: OmlxClienting {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: req)
+            (data, response) = try await answer(to: req)
         } catch let urlError as URLError {
             // The overwhelmingly common failure is "the server isn't running", and
             // URLError's own message does not say so. Translate before it reaches
@@ -588,12 +601,39 @@ actor OmlxClient: OmlxClienting {
         case 401:
             throw refusal(from: http.url ?? url)
         default:
-            let detail = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
-                ?? String(data: data, encoding: .utf8)
-                ?? "no response body"
-            throw OmlxError.httpError(
-                status: http.statusCode, message: sanitizeErrorMessage(detail, hiding: authToken))
+            throw OmlxError.httpError(status: http.statusCode, message: errorText(of: data))
         }
+    }
+
+    /// What an error answer says, as far as it can be read.
+    func errorText(of data: Data) -> String {
+        let detail = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
+            ?? String(decoding: data, as: UTF8.self)
+        let message = sanitizeErrorMessage(detail, hiding: authToken)
+        return message.allSatisfy(\.isWhitespace) ? "no response body" : message
+    }
+
+    /// What `URLSession.data(for:)` does, without its trap. That method ends the program when
+    /// the system reports neither an answer nor an error, which has happened after a redirect
+    /// (#57). Here it is an error of this one call.
+    private func answer(to request: URLRequest) async throws -> (Data, URLResponse) {
+        let running = RunningTask()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: request) { data, response, error in
+                    continuation.resume(with: Self.outcome(data, response, error))
+                }
+                running.start(task)
+            }
+        } onCancel: {
+            running.cancel()
+        }
+    }
+
+    static func outcome(_ data: Data?, _ response: URLResponse?, _ error: Error?) -> Result<(Data, URLResponse), Error> {
+        if let error { return .failure(error) }
+        guard let response else { return .failure(OmlxError.emptyResponse) }
+        return .success((data ?? Data(), response))
     }
 
     /// Why `address` answered with 401, as far as this side can know.
@@ -609,6 +649,28 @@ actor OmlxClient: OmlxClienting {
                     + "address of oMLX itself.", source: keySource)
         }
         return .apiKeyRefused(baseURL: configured, source: keySource)
+    }
+}
+
+/// The task of one call, so that cancelling the call stops it, whichever comes first.
+private final class RunningTask: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionTask?
+    private var isCancelled = false
+
+    func start(_ task: URLSessionTask) {
+        lock.withLock {
+            self.task = task
+            if isCancelled { task.cancel() }
+        }
+        task.resume()
+    }
+
+    func cancel() {
+        lock.withLock {
+            isCancelled = true
+            task?.cancel()
+        }
     }
 }
 

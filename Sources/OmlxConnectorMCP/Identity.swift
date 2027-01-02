@@ -41,7 +41,8 @@ enum MCPIdentity {
                             Non-loopback hosts are refused unless OMLX_ALLOW_REMOTE=1.
           OMLX_ALLOW_REMOTE Set to 1 to permit a non-loopback host. Only do this for a
                             machine you control; the privacy guarantee is that content
-                            stays on hardware you own.
+                            stays on hardware you own. An SSH forward to a port on this
+                            machine is usually the better way: see the README.
           OMLX_TOKEN        API key of the oMLX server, if it requires one. When it is
                             not set, the key in the settings of oMLX on this machine is
                             used, for the address in those settings only. Sent only to

@@ -33,14 +33,24 @@ func sanitizeErrorMessage(_ raw: String, hiding key: String? = nil) -> String {
         }
     var text = String(String.UnicodeScalarView(cleaned))
     if let key {
-        // An answer that is shown as raw JSON has the key as JSON writes it.
-        let escaped = key.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        for form in [escaped.replacingOccurrences(of: "/", with: "\\/"), escaped, key] {
-            text = text.replacingOccurrences(of: form, with: "[API key]")
-        }
+        text = text.replacingOccurrences(
+            of: patternForKey(key), with: "[API key]", options: .regularExpression)
     }
     return text.count > 500 ? String(text.prefix(500)) + "…" : text
+}
+
+/// Finds the key as it is and as raw JSON can write it: any character as `\\u0041`, some with a
+/// backslash before them, and control characters in between, which are written out there. A
+/// regular expression compares code units, so a combining mark after the key does not hide it.
+private func patternForKey(_ key: String) -> String {
+    let writtenControl = #"(?:\\(?:[bfnrt]|u00(?:[0189][0-9A-Fa-f]|7[Ff])))*"#
+    return key.unicodeScalars.map { scalar in
+        let hex = String(format: "%04x", scalar.value).map { digit in
+            digit.isLetter ? "[\(digit)\(digit.uppercased())]" : String(digit)
+        }.joined()
+        let plain = NSRegularExpression.escapedPattern(for: String(scalar))
+        return #"(?:\\u\#(hex)|\\?\#(plain))"#
+    }.joined(separator: writtenControl)
 }
 
 /// Render an error for display, trusting only messages we authored.

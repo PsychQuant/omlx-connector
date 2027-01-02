@@ -169,7 +169,7 @@ request, so a long one can fail or be cut off.
 $ OMLX_BASE_URL=https://api.example.com OmlxConnectorMCP --ping
 OmlxConnectorMCP: Refusing to send content to non-loopback host 'api.example.com'.
 This server exists so that content stays on this machine. If 'api.example.com' is a
-machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
+machine you own, forward a port of this machine to it over SSH and use that address: [...]
 
 $ OMLX_URL=http://api.example.com:8000 omlx-claude
 omlx-claude: Refusing to run a session against non-loopback host 'api.example.com' (http://api.example.com:8000).
@@ -177,8 +177,7 @@ This command exists so that content stays on this machine, and the
 address resolved here is asserted into ANTHROPIC_BASE_URL above every
 settings file you write — so the whole session, and the API token, would
 go there.
-If 'api.example.com' is a machine you own and you intend that, set
-OMLX_ALLOW_REMOTE=1.
+[...]
 ```
 
 This is enforced in code rather than promised in documentation, because a privacy
@@ -396,7 +395,7 @@ If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
+| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Only the scheme, host and port count: a path other than `/v1` is refused. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any other host is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one. If unset, the MCP server uses the key of the oMLX on this Mac: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |

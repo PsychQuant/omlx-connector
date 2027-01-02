@@ -3,6 +3,28 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Changed
+
+- A path in `OMLX_BASE_URL` stops the server with a message. Until now it was dropped without a word,
+  and the requests went to the wrong address. `/v1` is still accepted, because it is what other
+  programs want there. (#31)
+- The message about a host that is not this machine, in both programs, points to an SSH forward first
+  and says what `OMLX_ALLOW_REMOTE=1` leaves unencrypted. The message that no oMLX answers names the
+  setting in Claude Desktop, and the forward if the port is one. (#24, #32)
+- A redirect to an address that is neither `http` nor `https` is refused by this server itself, not
+  only by the system. (#36)
+
+### Fixed
+
+- An error of oMLX without any text says so, and one that is not UTF-8 is shown as far as it can be
+  read. (#37)
+- When the system reports neither an answer nor an error to a request, that call fails. Before, it
+  ended the whole server. (#57)
+- The API key is also replaced in an error that writes its characters as `\u0041`, writes a control
+  character inside it, or puts an accent right after it. (#51)
+
 ## 0.4.2 (2027-01-02)
 
 ### Added

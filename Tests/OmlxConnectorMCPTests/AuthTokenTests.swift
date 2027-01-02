@@ -303,6 +303,8 @@ final class AuthTokenRequestTests: XCTestCase {
         for (address, direct) in [("http://127.0.0.1:8000", true), ("http://localhost:1", true), ("https://gpu.lan", false)] {
             let config = OmlxConfig.sessionConfiguration(base: URL(string: address)!, timeout: 5)
             XCTAssertEqual(config.connectionProxyDictionary?.isEmpty, direct ? true : nil, address)
+            let used = OmlxClient(baseURL: URL(string: address)!, timeout: 5).session.configuration
+            XCTAssertEqual(used.connectionProxyDictionary?.isEmpty, direct ? true : nil, "the client, \(address)")
         }
     }
 
@@ -323,12 +325,14 @@ final class AuthTokenRequestTests: XCTestCase {
         let bodies = [
             #"{"error":{"message":"bad se\"c\u0001\\r/et"}}"#,  // a control character inside
             #"{"detail":"bad se\"c\\r/et"}"#, #"{"detail":"bad se\"c\\r\/et"}"#,  // shown as raw JSON
+            #"{"detail":"bad se\"c\\\u0007r/et"}"#, #"{"detail":"bad \u0073e\u0022c\u005Cr\u002fet"}"#,
+            #"{"detail":"bad se\"c\\r/et"# + "\u{301}" + #""}"#,  // a combining mark after it
         ]
         for body in bodies {
             let server = try FakeHTTPServer { _ in .init(status: 500, body: body) }
             defer { server.stop() }
             let message = await failure(client(for: server, key: key))
-            XCTAssertTrue(message.contains("bad [API key]"), message)
+            XCTAssertTrue(message.contains("bad [API key"), message)
         }
     }
 
