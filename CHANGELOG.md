@@ -5,13 +5,54 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 ## Unreleased
 
+### Added
+
+- `OmlxConnectorMCP --call <tool> <json>` runs one tool and prints its reply, for a check by hand.
+  (#19)
+- The bundle for Claude Desktop has a field for the API key of oMLX. It is needed for an oMLX on
+  another Mac; for the one on this Mac it can stay empty. (#22)
+- After a local tool got a file by its path, the plugin for Claude Code asks you before Claude opens
+  that file or the result in the same session. Where nobody can answer, it refuses. It needs
+  macOS 15, and it cannot notice every command. (#49)
+
 ### Changed
 
+- The MCP server and `omlx-claude` need macOS 15, as oMLX itself does. Until now it was macOS 14.
+  (#46)
+- A path in `OMLX_BASE_URL` stops the server with a message. Until now it was dropped without a word,
+  and the requests went to the wrong address. `/v1` is still accepted, because it is what other
+  programs want there. (#31)
+- The message about a host that is not this machine, in both programs, points to an SSH forward first
+  and says what `OMLX_ALLOW_REMOTE=1` leaves unencrypted. The message that no oMLX answers names the
+  setting in Claude Desktop, and the forward if the port is one. (#24, #32)
+- A redirect to an address that is neither `http` nor `https` is refused by this server itself, not
+  only by the system. (#36)
+- When neither the call nor `OMLX_MODEL` names a model, OCR, speech and hidden models are no longer
+  chosen, and a model that you marked in oMLX comes before others. (#50)
 - `omlx-claude` refuses a `--settings` after a `--` that Claude Code could read as the value of an
   option, because it cannot tell whether that `--settings` counts. (#61)
 
 ### Fixed
 
+- The MCP server uses no CPU while it waits. Before, each copy looked for input every 10
+  milliseconds, and every open Claude Code session has one. It now uses swift-sdk 1.0.0. (#46)
+- Two long answers at the same time no longer get mixed, text that starts with `data:` is accepted,
+  and a text of several megabytes is read much faster. One message can have 16 MiB. A longer one
+  ends the server. (#46)
+- On a macOS that is too old, the plugin says so and keeps the program that is installed. (#46)
+- An error of oMLX without any text says so, and one that is not UTF-8 is shown as far as it can be
+  read. (#37)
+- When the system reports neither an answer nor an error to a request, that call fails. Before, it
+  ended the whole server. (#57)
+- The API key is also replaced in an error that writes its characters as `\u0041`, writes a control
+  character inside it, or puts an accent right after it. (#51)
+- `local_classify` gives no category when the model denies it, as in "Not a question, these are
+  complaints", `不是` for the category `是`, or `スパムではない`. (#55, #56)
+- When writing a result fails, the error says that the file is empty only when that is known, another
+  file at that path is never removed, and a call that is cancelled at the very end leaves no file.
+  (#53)
+- A damaged version file in `~/bin` no longer ends the updates of a program: the program is asked for
+  its version instead. (#59)
 - `omlx-claude` no longer puts the API key on a command line, where every user of the Mac can read
   it. With `--api-key` it is there because you put it there; use `OMLX_TOKEN`. (#8)
 - With the key in `OMLX_TOKEN` only, `omlx-claude` works without `--model`, and Claude Code knows

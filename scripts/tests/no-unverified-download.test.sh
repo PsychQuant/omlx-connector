@@ -40,7 +40,7 @@ PASS=0
 FAIL=0
 # THE ACCOUNTING RUNS IN THE EXIT TRAP — see eval-checks.test.sh: a count at the bottom of
 # the file guards nothing that exits early. Round 6 put it at the bottom.
-EXPECTED_CASES=12
+EXPECTED_CASES=14
 finish_suite() {
     echo
     echo "  $PASS passed, $FAIL failed"
@@ -59,6 +59,12 @@ bad() { echo "  FAIL — $1"; FAIL=$((FAIL + 1)); }
 FETCHER_PATH="bin/fetch-release-binary.sh"
 VERIFIER_PATH="bin/verify-download.sh"
 DELEGATOR_PATHS="bin/omlx-connector-wrapper.sh hooks/session-start.sh"
+
+# Code that neither downloads nor starts a program of ours. Which spellings would be a download
+# cannot be listed (see above), so its contents are pinned: read the change, then set the new sum
+# with `shasum -a 256 plugin/hooks/local-files.sh`.
+PINNED_PATH="hooks/local-files.sh"
+PINNED_SUM="ef78024ff35d7d6a48f646f91607c99ea20c385e93c69010c7688d4402cf5da1"
 
 # Files that are data, not code. Anything else unlisted is a failure by default.
 DATA_PATHS=".claude-plugin/plugin.json .mcp.json CLAUDE.md hooks/hooks.json skills/local-delegation/SKILL.md"
@@ -127,6 +133,16 @@ scan_tree() {
 
         if [ "$rel" = "$VERIFIER_PATH" ]; then
             [ -z "$quiet" ] && ok "$label$rel is the permitted verifier"
+            continue
+        fi
+
+        if [ "$rel" = "$PINNED_PATH" ]; then
+            if [ "$(shasum -a 256 < "$file" | cut -d' ' -f1)" = "$PINNED_SUM" ]; then
+                [ -z "$quiet" ] && ok "$label$rel is the script that was read"
+            else
+                [ -z "$quiet" ] && bad "$label$rel has changed: check that it downloads and starts nothing, then pin it"
+                problems=$((problems + 1))
+            fi
             continue
         fi
 

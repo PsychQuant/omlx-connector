@@ -40,6 +40,7 @@ chmod +x "$WORK/bin/omlx" "$WORK/bin/claude"
 # Three ports: one answers, one sends every request on to the first, one wants a key.
 cat > "$WORK/server.py" <<'PY'
 import http.server, sys, threading
+import socket; socket.getfqdn = lambda name="": name   # asks the DNS otherwise, for seconds on some Macs
 class Answer(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -62,7 +63,7 @@ answer.serve_forever()
 PY
 python3 -I "$WORK/server.py" > "$WORK/ports" &
 SERVER=$!
-for _ in $(seq 50); do [ -s "$WORK/ports" ] && break; sleep 0.1; done
+for _ in $(seq 300); do [ -s "$WORK/ports" ] && break; sleep 0.1; done
 read -r PORT REDIRECT_PORT LOCKED_PORT < "$WORK/ports" || { echo "FAIL: the test server did not start" >&2; exit 1; }
 
 PASSED=0 FAILED=0

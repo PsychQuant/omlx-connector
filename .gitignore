@@ -14,9 +14,12 @@ mcpb/*.mcpb.sha256
 
 # IDD writes an attachments manifest whenever an issue is diagnosed — an empty one
 # when the issue has no attachments — so this directory regenerates on its own.
-# Deliberately narrow: `.claude/.idd/local.json` and `.claude/rules/` are tracked,
-# and both `.claude/` and `.claude/.idd/` would cover them. (#13)
+# Deliberately narrow: `.claude/rules/` is tracked, and `.claude/` would cover it. (#13)
 .claude/.idd/attachments/
+
+# Each clone has its own. IDD runs the command in it, and for that reason refuses one that is
+# tracked. (#70)
+.claude/.idd/local.json
 
 # Editor-local VS Code state. `launch.json` is carved back in deliberately: it holds
 # only `${workspaceFolder:...}` and this repo's own build targets — portable, no machine

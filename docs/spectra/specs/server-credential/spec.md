@@ -142,7 +142,7 @@ When oMLX answers with status 401, the server SHALL report one of three causes a
 ---
 ### Requirement: Messages do not contain the key
 
-No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it, or with control characters in it. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message, and one that says that nothing was sent, SHALL show only the scheme, host and port of the configured address, and so no password in it. When the server names the address of oMLX, in an error, in `--ping` or in the line that it writes when it starts, it SHALL show the scheme, the host and the port and nothing else.
+No error message of the server SHALL contain the key, also when the answer of oMLX repeats it as it is, as JSON writes it (also with any character as `\u0041`), or with control characters in it, written out or not. An error that names the target of a redirect SHALL show only its scheme, host and port. A 401 message, and one that says that nothing was sent, SHALL show only the scheme, host and port of the configured address, and so no password in it. When the server names the address of oMLX, in an error, in `--ping` or in the line that it writes when it starts, it SHALL show the scheme, the host and the port and nothing else.
 
 #### Scenario: oMLX repeats the key in an error
 
@@ -158,7 +158,7 @@ No error message of the server SHALL contain the key, also when the answer of oM
 ##### Example: other spellings of the key
 
 - **GIVEN** a key with a quotation mark, a backslash and a slash in it
-- **WHEN** an error of oMLX has that key with a control character inside, or as raw JSON with the characters escaped
+- **WHEN** an error of oMLX has that key with a control character inside, as raw JSON with the characters escaped, or followed by a combining mark
 - **THEN** the message shows `[API key]` in its place
 
 ##### Example: a redirect that repeats the key
@@ -173,21 +173,27 @@ No error message of the server SHALL contain the key, also when the answer of oM
 - **WHEN** the models are listed, with and without a key
 - **THEN** the error names `http://127.0.0.1` with the port, and does not contain `pass@`; the same holds for a host that is not this machine, with a key
 
-
-<!-- @trace
-source: idd-66-no-text-when-key-held-back
-updated: 2027-01-01
-code:
-  - Tests/OmlxConnectorMCPTests/LoopbackGateTests.swift
-  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
-  - Sources/OmlxConnectorMCP/OmlxClient.swift
--->
-
 ##### Example: a server that is not there
 
 - **GIVEN** the configured address `http://user:secret@127.0.0.1:1/v1`, and no server there
 - **WHEN** a request fails
 - **THEN** the error names `http://127.0.0.1:1` and not the password
+
+
+<!-- @trace
+source: idd-31-requests-and-messages
+updated: 2027-01-02
+code:
+  - README.md
+  - Sources/OmlxConnectorMCP/Identity.swift
+  - Sources/OmlxClaude/LaunchSettings.swift
+  - Sources/OmlxConnectorMCP/ResponseFormatting.swift
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+  - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
+  - Tests/OmlxConnectorMCPTests/RequestTests.swift
+  - CHANGELOG.md
+  - Tests/OmlxConnectorMCPTests/RedirectGateTests.swift
+-->
 
 ---
 ### Requirement: Nothing is sent unencrypted in place of the key
@@ -265,7 +271,7 @@ code:
 ---
 ### Requirement: The key comes from OMLX_TOKEN or from oMLX
 
-The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not set or blank, it SHALL use `auth.api_key` from the settings of oMLX, but only when the configured address is the one that oMLX itself connects to with those settings: `http`, the host in `server.host` and the port in `server.port`, or `127.0.0.1` and 8000 when they name none. Of several hosts the first counts. A wildcard, `localhost`, or `https` turned on in oMLX stands for `127.0.0.1`. Any other spelling of this machine SHALL NOT get that key: another program can listen there. Settings that are missing, that cannot be used, or that the JSON parser of oMLX could read differently SHALL count as no key. When `OMLX_TOKEN` contains a character outside the visible ASCII characters (`!` to `~`), the server SHALL stop at startup with exit status 2 and a message that names `OMLX_TOKEN`. The message SHALL NOT contain the value.
+The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not set or blank, or is the text `${user_config.api_key}`, which a host can pass on for an empty field of the bundle, it SHALL use `auth.api_key` from the settings of oMLX, but only when the configured address is the one that oMLX itself connects to with those settings: `http`, the host in `server.host` and the port in `server.port`, or `127.0.0.1` and 8000 when they name none. Of several hosts the first counts. A wildcard, `localhost`, or `https` turned on in oMLX stands for `127.0.0.1`. Any other spelling of this machine SHALL NOT get that key: another program can listen there. Settings that are missing, that cannot be used, or that the JSON parser of oMLX could read differently SHALL count as no key. When `OMLX_TOKEN` contains a character outside the visible ASCII characters (`!` to `~`), the server SHALL stop at startup with exit status 2 and a message that names `OMLX_TOKEN`. The message SHALL NOT contain the value.
 
 #### Scenario: OMLX_TOKEN has a value
 
@@ -302,6 +308,12 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 | `http://127.0.0.1:8000` | port 9000, key `k` | none |
 | `http://127.0.0.1:8000` | no file, no key, an empty key, a key with a space, or not JSON | none |
 
+##### Example: the empty field of the bundle
+
+- **GIVEN** the bundle for Claude Desktop, whose manifest has an optional field for the key, marked as sensitive, that is passed on as `OMLX_TOKEN`
+- **WHEN** `OMLX_TOKEN` is empty, blank, or `${user_config.api_key}`
+- **THEN** it counts as not set
+
 ##### Example: the key reaches the request
 
 - **GIVEN** a server on 127.0.0.1 that records the requests, settings of oMLX with its port and the key `secret-7f3a`, and no `OMLX_TOKEN`
@@ -319,8 +331,6 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 - **WHEN** the key is read
 - **THEN** the error message contains `OMLX_TOKEN`, and contains neither `sec` followed by a line break nor `ret`
 
----
-
 ##### Example: the program ends
 
 - **GIVEN** `OMLX_TOKEN` is `sec`, a line break and `ret`
@@ -337,3 +347,13 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 - **GIVEN** a server on 127.0.0.1 that records the requests, and `OMLX_TOKEN` is `secret-7f3a`
 - **WHEN** the program is started with `--ping`
 - **THEN** the request has the header `Authorization: Bearer secret-7f3a`, and the output does not contain the key
+
+<!-- @trace
+source: idd-50-tool-behaviour
+updated: 2027-01-02
+code:
+  - mcpb/manifest.json
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+tests:
+  - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
+-->
