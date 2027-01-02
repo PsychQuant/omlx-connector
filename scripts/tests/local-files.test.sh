@@ -58,7 +58,7 @@ for command in "cd sub; cat ../talk.txt" "cat TALK.txt" "cat ta'lk'.txt" "head -
     "grep -rl x $WORK/home; rg secret" "rg x -g '*.swift'; rg secret" "rg x -g '!talk.txt' -g '!new.txt' && rg secret" "rg s -g '*.{txt,md}'" \
     "bash -c 'cd sub; cat ../talk.txt'" "jq '.a | .b' talk.txt" \
     $'# let\'s look\ncat talk.txt' $'x=1  # don\'t\ncd sub; cat ../talk.txt' 'echo "$(cd sub && cat ../talk.txt)"' 'echo "`ls; cat talk.txt`"' \
-    "rg error-grid" "rg -L secret" "rg -rl secret" 'echo "$(grep -E '"'a|b'"' talk.txt)"' $'cat \\\n  talk.txt <<E\nit\'s\nE' \
+    $'ls # x\\\ncat talk.txt' $'echo a\\\\\ncat talk.txt' "rg error-grid" "rg -L secret" "rg -rl secret" 'echo "$(grep -E '"'a|b'"' talk.txt)"' $'cat \\\n  talk.txt <<E\nit\'s\nE' \
     $'cat > x <<E\n# it\'s; don\'t\nE\ncd sub; cat ../talk.txt' $'cat > x <<E\nit\'s\nE\ncat talk.txt; echo \'a\''  $'cat > x <<E\nit\'s\nE\ncat talk.txt'; do
     expect asks "$command" PreToolUse Bash "$(run "$command")"
 done
@@ -103,4 +103,4 @@ if [ -z "$(find "$WORK/data" -type f -perm +077; find "$WORK/data/local-files" -
     FAILED=$((FAILED + 1)); echo "  FAIL — only the user can read the list"; fi
 
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 101 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 103 ]

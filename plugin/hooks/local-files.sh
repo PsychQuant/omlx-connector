@@ -104,11 +104,14 @@ LIMIT='(^|[[:space:]])(--include|--exclude|--glob|-g)[=[:space:]]*([^[:space:]]+
 # written twice more, cut at every separator and not cut at all, so that it rather asks.
 commands() {
     /usr/bin/awk -v RS='\001' -v q="'" '{
-        gsub(/\\\n/, " ")
         out = quote = ""; unsure = index($0, "<<"); before = "\n"
         for (i = 1; i <= length($0); i++) {
             c = substr($0, i, 1)
-            if (c == "\\" && quote != q) { i++; out = out substr($0, i, 1); before = "x"; continue }
+            if (c == "\\" && quote != q) {
+                i++; c = substr($0, i, 1)
+                if (c == "\n") out = out (before = " "); else { out = out c; before = "x" }
+                continue
+            }
             if (quote == "" && c == "#" && index(" \t\n;|&(", before)) {
                 while (i < length($0) && substr($0, i + 1, 1) != "\n") i++ }
             else if (quote == "" && (c == q || c == "\"")) quote = c
@@ -123,7 +126,7 @@ commands() {
         }
         print out
         if (unsure || quote != "") {
-            gsub(/["\\]/, ""); gsub(q, ""); cut = $0
+            gsub(/\\\n/, " "); gsub(/["\\]/, ""); gsub(q, ""); cut = $0
             gsub(/[;|&]/, "\n", cut); gsub(/\n/, " ")
             print cut; print
         }
