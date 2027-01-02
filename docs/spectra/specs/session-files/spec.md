@@ -19,7 +19,7 @@ What `omlx-claude` gives to oMLX and Claude Code, and how.
 
 - **GIVEN** a session with a key
 - **WHEN** the files of the session are listed
-- **THEN** every file has the mode 0600 and every folder 0700
+- **THEN** every file with the key has the mode 0600, and every folder 0700
 
 
 <!-- @trace

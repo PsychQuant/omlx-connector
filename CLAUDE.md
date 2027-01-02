@@ -95,9 +95,10 @@ change that number only after it passes.
 
 **The key is in a file, not on a command line (#8).** `--settings` takes a path. That file is in
 `SessionFolder`, with the settings of oMLX that have the key from `OMLX_TOKEN`, because `omlx launch`
-takes a key from nowhere else (#64), and a `claude` that sets the user's variables back: otherwise the
-background service keeps ours for the sessions of other launches. Do not remove the folder when the first process ends: Claude Code
-reads the file again for a background session, and without it that session ends at once (measured).
+takes a key from nowhere else (#64). A `claude` in the same folder sets the user's variables back:
+otherwise the background service of Claude Code keeps ours for the sessions of other launches. Do not
+remove the folder when the first process ends: Claude Code reads the file again for a background
+session, and without it that session ends at once (measured).
 
 **`--settings` decides what Claude Code reads, not where it writes (#12, open).** Three ways around it
 were tried with 2.1.358. A `CLAUDE_CONFIG_DIR` of copies and links loses conversations of background

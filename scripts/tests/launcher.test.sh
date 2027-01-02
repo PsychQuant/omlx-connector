@@ -24,6 +24,8 @@ echo LAUNCHED
 printf 'arg:%s\n' "$@"
 echo "payload:$(cat "$4")"
 claude "one two"
+waiter=$(pgrep -f -- "--finish-session $(dirname "$4")")
+echo "waiter: group $([ "$(ps -o pgid= -p "$waiter" | tr -d ' ')" = "$waiter" ] && echo own || echo shared), variables:$(ps -wwE -o args= -p "$waiter" | grep -o '[A-Z_]*=' | tr '\n' ' ')."
 echo "base:${OMLX_BASE_PATH:-} $(cat "${OMLX_BASE_PATH:-/nowhere}/settings.json" 2>/dev/null)"
 env | grep -E '^(CLAUDE_CODE_(USE_|PROVIDER_MANAGED)|ANTHROPIC_UNIX|no_proxy|NO_PROXY)' | sed 's/^/env:/'
 exit 0
@@ -199,6 +201,7 @@ run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good -- --model m
 check "a key from the environment is in the settings" grep -q '^payload:.*"ANTHROPIC_AUTH_TOKEN":"good"' <<< "$OUTPUT"
 check "and on no command line" test -z "$(grep '^arg:.*good' <<< "$OUTPUT")"
 check "oMLX gets it too" grep -q '^base:.*/omlx {"auth":{"api_key":"good"}}$' <<< "$OUTPUT"
+check "the process that waits is on its own, and has no variables" has "waiter: group own, variables:."
 check "and Claude Code gets the variables of the user" has "claude: base not set, path as before, arg one two"
 run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good OMLX_BASE_PATH="$WORK/it's here" -- --model m
 check "also a folder of oMLX that they named" has "claude: base $WORK/it's here, path as before"
@@ -212,6 +215,11 @@ mv "$WORK/bin/omlx" "$WORK/bin/omlx-away"
 run OMLX_PORT="$PORT" -- --model m
 check "without omlx nothing is left behind" settled
 mv "$WORK/bin/omlx-away" "$WORK/bin/omlx"
+mkdir -p "$WORK/home/.omlx"; printf '{"auth":{"api_key":"old"},"more":"%2000s"}' x > "$WORK/home/.omlx/settings.json"
+OUTPUT=$(trap '' XFSZ; ulimit -f 1; run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good -- --model m; echo "$OUTPUT"; exit "$CODE"); CODE=$?
+check "when a file cannot be written, nothing is left behind" settled
+check "and there is no launch" refused "could not prepare"
+rm -r "$WORK/home/.omlx"
 chmod 500 "$CACHE"
 run OMLX_PORT="$PORT" -- --model m
 check "without a folder of its own there is no launch" refused "Make sure that you can write there"

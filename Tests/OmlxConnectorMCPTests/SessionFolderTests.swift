@@ -68,7 +68,9 @@ final class SessionFolderTests: XCTestCase {
         try put("", ".claude/local/claude")
         let program = home.appendingPathComponent(".claude/local/claude")
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
-        let bin = try XCTUnwrap(session().makeStarter(environment: ["HOME": home.path, "PATH": "/nowhere"]))
+        try files.createDirectory(at: home.appendingPathComponent("folders/claude"), withIntermediateDirectories: true)
+        let path = home.appendingPathComponent("folders").path  // a folder with that name is no program
+        let bin = try XCTUnwrap(session().makeStarter(environment: ["HOME": home.path, "PATH": path]))
         let script = try String(contentsOf: bin.appendingPathComponent("claude"), encoding: .utf8)
         XCTAssertTrue(script.contains("exec '\(program.path)'"), script)
     }
@@ -122,6 +124,18 @@ final class SessionFolderTests: XCTestCase {
         other.waitUntilExit()
         SessionFolder.removeUnused(in: parent)
         XCTAssertFalse(files.fileExists(atPath: session.url.path))
+    }
+
+    func testAProcessThatItsParentHasNotAskedAboutHasEnded() throws {
+        var child: pid_t = 0
+        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup("true"), nil]
+        defer { free(arguments[0]) }
+        XCTAssertEqual(posix_spawn(&child, "/usr/bin/true", nil, nil, &arguments, nil), 0)
+        defer { waitpid(child, nil, 0) }
+        var info = siginfo_t()
+        waitid(P_PID, id_t(child), &info, WEXITED | WNOWAIT)
+        XCTAssertTrue(SessionFolder.hasEnded(process: child, started: 1_700_000_000))
+        XCTAssertEqual(SessionFolder.startTime(of: child), 0)
     }
 
     func testAProcessThatCannotBeExaminedHasNotEnded() {

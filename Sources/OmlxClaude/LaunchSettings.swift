@@ -631,8 +631,8 @@ enum LaunchSettings {
         return """
             a --settings you passed replaces this launch's own: Claude Code reads only the last \
             one and does not merge them. Unless yours sets them, these are lost: \
-            \(lost.joined(separator: ", ")), a key in OMLX_TOKEN, which oMLX does not \
-            read, and one in --api-key when your other settings name another. Value: \
+            \(lost.joined(separator: ", ")), and the key of this launch when your other \
+            settings name another. Value: \
             \(displayValue(value))
             """
     }

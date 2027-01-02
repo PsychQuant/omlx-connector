@@ -81,8 +81,9 @@ What the layer adds:
   launch refuse. Of the other policy keys, those that change what this launch or oMLX sets are
   named at launch. The rest are not, including telemetry that exports the conversation.
 - **The key stays off the command line,** where every user of the Mac could read it. The settings of
-  the launch are in a file in `~/Library/Caches/omlx-claude`, for your account only, until no process
-  and no background session uses it. This holds for `OMLX_TOKEN`; what you type after `--api-key` is
+  the launch are in a file in `~/Library/Caches/omlx-claude`, for your account only. It goes away after
+  the session, or at a later launch when something still used it then. A background session uses it
+  until you delete that session (`claude rm`). This holds for `OMLX_TOKEN`; what you type after `--api-key` is
   on the command line.
 - **Your own settings are still Claude Code's to change.** This command changes none of them, but
   `/model` and `/config` in the session save your choice for your other sessions too

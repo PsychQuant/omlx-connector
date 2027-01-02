@@ -40,7 +40,7 @@ struct SessionFolder {
         let folder = SessionFolder(url: parent.appendingPathComponent("\(process)-\(startTime(of: process) ?? 0)"))
         folder.remove()  // Of a launch in this process that failed.
         try files.createDirectory(at: folder.url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        try write(Data(claudeFolder.path.utf8), to: folder.claude)
+        do { try write(Data(claudeFolder.path.utf8), to: folder.claude) } catch { folder.remove(); throw error }
         return folder
     }
 
@@ -74,13 +74,17 @@ struct SessionFolder {
     /// Makes the program that oMLX finds as `claude`: it sets the variables back that this launch
     /// changes for oMLX, and becomes Claude Code. Otherwise the session has them, and so does the
     /// background service that it starts, which goes on for sessions of other launches.
-    /// `nil` when there is no Claude Code; then oMLX says so.
+    /// `nil` when there is no Claude Code; then oMLX stops by itself.
     func makeStarter(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> URL? {
         let path = environment["PATH"] ?? ""
         let home = ProbeTarget.nonEmpty(environment["HOME"]) ?? NSHomeDirectory()
         // Where oMLX looks, in this order.
         let places = path.split(separator: ":").map { $0 + "/claude" } + [home + "/.claude/local/claude"]
-        guard let claude = places.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+        guard let claude = places.first(where: { place in
+            var isFolder: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: place, isDirectory: &isFolder)
+            return exists && !isFolder.boolValue && FileManager.default.isExecutableFile(atPath: place)
+        }) else { return nil }
         func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let base = environment["OMLX_BASE_PATH"].map { "export OMLX_BASE_PATH=" + quoted($0) } ?? "unset OMLX_BASE_PATH"
         let bin = url.appendingPathComponent("bin")
@@ -166,7 +170,8 @@ struct SessionFolder {
     static func startTime(of process: Int32) -> Int? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        // The 1 asks for a process that has ended, too.
+        guard proc_pidinfo(process, PROC_PIDTBSDINFO, 1, &info, size) == size else { return nil }
         return info.pbi_status == UInt32(SZOMB) ? 0 : Int(info.pbi_start_tvsec)
     }
 

@@ -876,7 +876,7 @@ final class ForwardedSettingsTests: XCTestCase {
             XCTAssertEqual(notice.contains(key), !LaunchSettings.forwardedKeysRequired.contains(key),
                            "\(key): named when it is lost, not when the file had to set it")
         }
-        XCTAssertTrue(notice.contains("OMLX_TOKEN") && notice.contains("--api-key"))
+        XCTAssertTrue(notice.contains("the key of this launch"))
         XCTAssertTrue(notice.contains("disableAutoMode"),
                       "the non-env key is the one a hand-written list would forget")
     }

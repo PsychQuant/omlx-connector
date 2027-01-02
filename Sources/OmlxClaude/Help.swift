@@ -144,8 +144,9 @@ enum LauncherIdentity {
         This command changes none of them. The session does, like every session of
         Claude Code: /model and /config save your choice for later sessions too.
         In the list of /model, `s` instead of Enter changes the model for this session
-        only. The files of this launch are in ~/Library/Caches/omlx-claude until nothing
-        uses them.
+        only. The files of this launch are in ~/Library/Caches/omlx-claude. They go away
+        after the session, or at a later launch when something still used them. A
+        background session uses them until `claude rm`.
 
         WHY THIS EXISTS RATHER THAN `omlx launch claude`
         `omlx launch claude` passes its configuration as environment variables, but
