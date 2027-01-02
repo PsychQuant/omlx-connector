@@ -245,6 +245,8 @@ Sources/OmlxConnectorCore/          shared by both executables — keep it small
   Version.swift                     single source of truth for the version
   UpstreamWorkaround.swift          verified-baseline check + version ordering
   LoopbackPolicy.swift              the invariant, shared by every entry point
+  OmlxSettings.swift                oMLX's settings.json: server address and API key, read as Python reads it
+  JSONText.swift                    where JSON parsers read one text differently
 
 Sources/OmlxConnectorMCP/           usage 2 — Claude calls the local model
   main.swift                        flags, config resolution, startup guards
@@ -258,7 +260,6 @@ Sources/OmlxClaude/                 usage 1 — the local model is the agent
   main.swift                        preflight, staleness notice, exec into omlx launch
   LaunchSettings.swift              what the --settings override covers, and what it only reports
   ManagedSources.swift              every managed (policy) source Claude Code reads
-  OmlxServerFile.swift              server address in oMLX's settings.json, read as Python reads it
   ProbeTarget.swift                 address + credential resolution, loopback gate, argparse-compatible flag scan
   Help.swift                        command name + help text
 
@@ -363,8 +364,10 @@ points. `RedirectGate`, the session's delegate in the MCP server, follows a redi
 The preflight of `omlx-claude` follows none (`NoRedirects`). Do not create a `URLSession`
 without one of the two.
 
-The API key (`OMLX_TOKEN`) follows a stricter rule than the text: it goes only to the scheme,
-host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
+The API key is `OMLX_TOKEN`, or else the one in the settings of oMLX on this machine, and that
+one only for the address in those settings (`OmlxKeyFile.swift`). `OmlxSettings` in the core is the
+only reader of that file, for both programs. The key follows a stricter rule than the text: it goes
+only to the scheme, host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
 and to another machine only over `https`. Where the configured address may not get it,
 `request()` stops before the text leaves too (#66). `RedirectGate` sets or removes the header on every
 redirect. No message may contain the key: text from the server goes through

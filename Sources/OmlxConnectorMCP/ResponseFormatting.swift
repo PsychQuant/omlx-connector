@@ -37,7 +37,7 @@ func sanitizeErrorMessage(_ raw: String, hiding key: String? = nil) -> String {
         let escaped = key.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         for form in [escaped.replacingOccurrences(of: "/", with: "\\/"), escaped, key] {
-            text = text.replacingOccurrences(of: form, with: "[OMLX_TOKEN]")
+            text = text.replacingOccurrences(of: form, with: "[API key]")
         }
     }
     return text.count > 500 ? String(text.prefix(500)) + "…" : text

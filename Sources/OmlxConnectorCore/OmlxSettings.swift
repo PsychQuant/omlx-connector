@@ -10,9 +10,15 @@ import Foundation
 /// `1e400`, lone surrogate escapes) and keeps the last of two equal keys where JSONSerialization
 /// keeps the first. A file this command cannot read the way Python does is reported as
 /// `uncheckable`, never treated as empty — the lesson of the 2026-10-15 security review.
-extension ProbeTarget {
+///
+/// Both programs read the file here: `omlx-claude` for the address, and the MCP server for the
+/// API key too, which it may use only for that address (#76).
+public enum OmlxSettings {
 
-    enum OmlxServerFile: Equatable {
+    public static let defaultHost = "127.0.0.1"
+    public static let defaultPort = 8000
+
+    public enum Server: Equatable, Sendable {
         /// No file, or one neither parser gets anything from: oMLX uses its defaults.
         case absent
         /// What the file sets; nil where it sets nothing.
@@ -25,7 +31,7 @@ extension ProbeTarget {
     /// Where oMLX looks: `OMLX_BASE_PATH`, then the macOS app's bootstrap file, then `~/.omlx`
     /// (`settings.py` resolve_default_base_path). Nil for `~name`, the folder of another user,
     /// which Python looks up and this does not.
-    static func omlxSettingsPath(environment: [String: String], home: URL, bootstrap: String?) -> URL? {
+    public static func path(environment: [String: String], home: URL, bootstrap: String?) -> URL? {
         func expand(_ raw: String) -> URL? {
             if raw == "~" { return home }
             if raw.hasPrefix("~/") { return home.appendingPathComponent(String(raw.dropFirst(2))) }
@@ -43,31 +49,87 @@ extension ProbeTarget {
         return home.appendingPathComponent(".omlx/settings.json")
     }
 
-    static func readOmlxServerFile(
+    public enum Contents: Equatable, Sendable {
+        case absent
+        case text(String, path: String)
+        case uncheckable(path: String, reason: String)
+    }
+
+    public static func contents(
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> OmlxServerFile {
+    ) -> Contents {
         // Python's Path.home() prefers $HOME.
         let homePath = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
         let home = URL(fileURLWithPath: homePath)
-        let bootstrap = try? String(
-            contentsOf: home.appendingPathComponent("Library/Application Support/oMLX/base-path"),
-            encoding: .utf8)
-        guard let path = omlxSettingsPath(environment: environment, home: home, bootstrap: bootstrap) else {
+        let bootstrapFile = home.appendingPathComponent("Library/Application Support/oMLX/base-path")
+        let bootstrap = isSmallFile(bootstrapFile) == true
+            ? try? String(contentsOf: bootstrapFile, encoding: .utf8) : nil
+        guard let path = path(environment: environment, home: home, bootstrap: bootstrap) else {
             return .uncheckable(path: "settings.json", reason: "oMLX's folder is given as ~name; write the full path")
         }
 
         // oMLX logs an OSError and carries on with its defaults; so does this.
+        guard let isSmall = isSmallFile(path) else { return .absent }
+        guard isSmall else {
+            return .uncheckable(path: path.path, reason: "it is a pipe, or it is larger than 16 MB")
+        }
         guard let data = try? Data(contentsOf: path) else { return .absent }
         guard String(data: data, encoding: .utf8) != nil else {
             return .uncheckable(path: path.path, reason: "it is not UTF-8")
         }
+        // UTF-16 without a mark passes as UTF-8. JSONSerialization recognizes it, Python does not.
+        guard !data.contains(0) else {
+            return .uncheckable(path: path.path, reason: "it has a null character, which Python refuses")
+        }
         // Not that string: it has lost the byte order mark.
-        return parseOmlxServerFile(String(decoding: data, as: UTF8.self), path: path.path)
+        return .text(String(decoding: data, as: UTF8.self), path: path.path)
+    }
+
+    /// Whether reading it ends soon: a pipe can wait for a writer. Nil when there is nothing
+    /// that can be read as a file.
+    private static func isSmallFile(_ url: URL) -> Bool? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+            let type = attributes[.type] as? FileAttributeType
+        else { return nil }
+        switch type {
+        case .typeRegular: return (attributes[.size] as? Int ?? .max) <= 16 << 20
+        // A link here leads nowhere. oMLX gets nothing from any of these and uses its defaults.
+        case .typeDirectory, .typeSymbolicLink, .typeCharacterSpecial, .typeBlockSpecial, .typeSocket: return nil
+        default: return false
+        }
+    }
+
+    public static func server(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Server {
+        switch contents(environment: environment) {
+        case .absent: return .absent
+        case .uncheckable(let path, let reason): return .uncheckable(path: path, reason: reason)
+        case .text(let text, let path): return server(in: text, path: path)
+        }
+    }
+
+    /// The main API key, or nil when the file has none that is sure: of two, Python takes the
+    /// other one. Check the address with `server(in:path:)` first.
+    public static func apiKey(in text: String) -> String? {
+        guard JSONText.duplicateKeys(in: text).allSatisfy({ !["auth", "api_key"].contains($0) }),
+            let root = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        else { return nil }
+        return (root["auth"] as? [String: Any])?["api_key"] as? String
+    }
+
+    /// The host that oMLX itself connects to (`cli.py`): the first entry of a comma list, and
+    /// 127.0.0.1 for a wildcard bind.
+    public static func connectHost(_ host: String) -> String {
+        let first = host.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        return ["", "0.0.0.0", "::"].contains(first) ? defaultHost : first
     }
 
     /// `ServerSettings.from_dict`, for the two keys that decide the address.
-    static func parseOmlxServerFile(_ text: String, path: String) -> OmlxServerFile {
-        func uncheckable(_ reason: String) -> OmlxServerFile { .uncheckable(path: path, reason: reason) }
+    public static func server(in text: String, path: String) -> Server {
+        func uncheckable(_ reason: String) -> Server { .uncheckable(path: path, reason: reason) }
 
         // Python's json rejects a blank file too, and oMLX then falls back to its defaults.
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .absent }
@@ -75,11 +137,11 @@ extension ProbeTarget {
             return uncheckable("it could not be parsed here, though Python's json may accept it")
         }
         // The other way round: these parse here and not in Python, where oMLX then uses its defaults.
-        if text.hasPrefix("\u{FEFF}") || LaunchSettings.hasTrailingComma(text) {
+        if text.hasPrefix("\u{FEFF}") || JSONText.hasTrailingComma(text) {
             return uncheckable("it has a byte order mark or a comma before a closing bracket, which Python refuses")
         }
         let addressKeys: Set<String> = ["server", "host", "bind_address", "port", "tls", "enabled"]
-        let repeated = LaunchSettings.duplicateKeys(inJSON: text).filter(addressKeys.contains)
+        let repeated = JSONText.duplicateKeys(in: text).filter(addressKeys.contains)
         if !repeated.isEmpty {
             return uncheckable("""
                 it repeats \(repeated.joined(separator: ", ")), and Python keeps the last value \

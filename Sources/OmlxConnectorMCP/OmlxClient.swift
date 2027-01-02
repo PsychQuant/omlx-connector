@@ -190,8 +190,8 @@ enum OmlxError: LocalizedError {
     case timedOut(baseURL: String, seconds: TimeInterval)
     case redirectRefused(location: String)
     case apiKeyRequired(baseURL: String, onThisMachine: Bool = true)
-    case apiKeyRefused(baseURL: String)
-    case apiKeyHeldBack(reason: String)
+    case apiKeyRefused(baseURL: String, source: ServerKey.Source = .variable)
+    case apiKeyHeldBack(reason: String, source: ServerKey.Source = .variable)
     case unencryptedKeyRefused(baseURL: String)
     case unencryptedRedirectRefused(baseURL: String)
     case httpError(status: Int, message: String)
@@ -237,7 +237,9 @@ enum OmlxError: LocalizedError {
                 """
         case .apiKeyRequired(let baseURL, let onThisMachine):
             let skipHint =
-                "Or the user can let oMLX skip the check for programs on this machine, in the "
+                "For an oMLX on this machine, a restart can be enough: its key is read at the start "
+                + "when OMLX_BASE_URL is the address in its settings, such as http://127.0.0.1:8000. "
+                + "Or the user can let oMLX skip the check for programs on this machine, in the "
                 + "settings of the oMLX app."
             let httpsHint = "The key goes to another machine only over https."
             return """
@@ -245,13 +247,21 @@ enum OmlxError: LocalizedError {
                 send. Set OMLX_TOKEN to the API key of oMLX in the environment that starts this \
                 server, then restart it. \(onThisMachine ? skipHint : httpsHint)
                 """
-        case .apiKeyRefused(let baseURL):
+        case .apiKeyRefused(let baseURL, .variable):
             return """
                 The oMLX server at \(baseURL) refused the API key in OMLX_TOKEN. Set OMLX_TOKEN \
                 to an API key of that server, then restart this server.
                 """
-        case .apiKeyHeldBack(let reason):
-            return "The oMLX server requires an API key, but OMLX_TOKEN was not sent: \(reason)"
+        case .apiKeyRefused(let baseURL, .omlxSettings):
+            return """
+                The oMLX server at \(baseURL) refused the API key from the settings of oMLX on \
+                this machine. If the key was changed in oMLX, restart this server. If the address \
+                leads to an oMLX on another machine, or oMLX was started with another key, set \
+                OMLX_TOKEN to that key, then restart this server.
+                """
+        case .apiKeyHeldBack(let reason, let source):
+            let key = source == .variable ? "OMLX_TOKEN" : "the key from the settings of oMLX"
+            return "The oMLX server requires an API key, but \(key) was not sent: \(reason)"
         case .unencryptedKeyRefused(let baseURL):
             return """
                 Nothing was sent: http would send the text and the API key in OMLX_TOKEN \
@@ -373,6 +383,7 @@ actor OmlxClient: OmlxClienting {
     private let decoder = JSONDecoder()
     private let configuredModel: String?
     private let authToken: String?
+    private let keySource: ServerKey.Source
     private let timeout: TimeInterval
 
     /// Cached fallback model, so a burst of calls does not re-query /v1/models.
@@ -383,11 +394,13 @@ actor OmlxClient: OmlxClienting {
         baseURL: URL,
         timeout: TimeInterval = OmlxConfig.defaultTimeout,
         configuredModel: String? = OmlxConfig.defaultModel(),
-        authToken: String? = nil
+        authToken: String? = nil,
+        keySource: ServerKey.Source = .variable
     ) {
         self.baseURL = baseURL
         self.configuredModel = configuredModel
         self.authToken = authToken
+        self.keySource = keySource
         self.timeout = timeout
 
         // The delegate is what keeps a redirect from carrying the prompt past the gate.
@@ -593,9 +606,9 @@ actor OmlxClient: OmlxClienting {
         guard OmlxConfig.isSameAddress(address, baseURL) else {
             return .apiKeyHeldBack(
                 reason: "the request was redirected to another address. Set OMLX_BASE_URL to the "
-                    + "address of oMLX itself.")
+                    + "address of oMLX itself.", source: keySource)
         }
-        return .apiKeyRefused(baseURL: configured)
+        return .apiKeyRefused(baseURL: configured, source: keySource)
     }
 }
 

@@ -19,10 +19,10 @@ if arguments.contains("--help") || arguments.contains("-h") {
 /// with the call on purpose: a key with an http address on another machine. A client shows a
 /// server that ends only as a failed connection, and this setup used to start.
 let baseURL: URL
-let authToken: String?
+let serverKey: ServerKey?
 do {
     baseURL = try OmlxConfig.resolveBaseURL()
-    authToken = try OmlxConfig.resolveAuthToken()
+    serverKey = try OmlxConfig.serverKey(for: baseURL)
 } catch {
     FileHandle.standardError.write(
         Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
@@ -30,7 +30,8 @@ do {
 }
 
 let client = OmlxClient(
-    baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(), authToken: authToken)
+    baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(), authToken: serverKey?.value,
+    keySource: serverKey?.source ?? .variable)
 
 if arguments.contains("--ping") {
     do {
