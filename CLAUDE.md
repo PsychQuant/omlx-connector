@@ -380,7 +380,7 @@ weakening them.
 ## Build and release
 
 ```bash
-make build / make test / make ping   # test = Swift suite + shell suites, both required
+make build / make test / make ping   # test = Swift suite + shell suites, both required; the `tests` workflow runs it too
 make install                      # MCP server, ad-hoc signed into ~/bin, dev only
 make install-omlx-claude          # usage-1 command, same deal
 

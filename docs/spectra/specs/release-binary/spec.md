@@ -14,7 +14,6 @@ The release binary has to start on macOS 14 and later, although the Mac that bui
 
 ### Limits
 
-- The build looks for the library in the toolchain that `xcrun -f swiftc` finds, and compiles with the `swift` that comes first in `PATH`. These can be two toolchains. When the library is then linked as required, the check finds it.
 - The check does not find a function that a newer macOS added to a library that macOS 14 also has.
 - Starting the binary does not show whether code that runs later needs the missing library.
 - The binary is started on macOS 15 in GitHub Actions. GitHub offers no macOS 14, so nothing here runs on macOS 14.
@@ -23,7 +22,7 @@ The release binary has to start on macOS 14 and later, although the Mac that bui
 
 ### Requirement: The build links libswiftCompatibilitySpan as optional
 
-The build SHALL look for `libswiftCompatibilitySpan.dylib` in the `lib/swift-*/macosx` folders of the toolchain that `xcrun -f swiftc` finds. For each file that it finds, it SHALL tell the linker to link that library as optional, with `-weak_library` and the full path. When that toolchain has no such file, the build SHALL add no linker option for it.
+The build SHALL look for `libswiftCompatibilitySpan.dylib` in the `lib/swift-*/macosx` folders of the toolchain that `xcrun -f swiftc` finds. For each file that it finds, it SHALL tell the linker to link that library as optional, with `-weak_library` and the full path. When that toolchain has no such file, the build SHALL add no linker option for it. The build SHALL compile with the `swift` of that same toolchain, also when another one comes first in `PATH`. It SHALL take the binaries from the folder that this call of `swift build` writes to.
 
 #### Scenario: The toolchain has the library
 
@@ -41,14 +40,37 @@ The build SHALL look for `libswiftCompatibilitySpan.dylib` in the `lib/swift-*/m
 - **WHEN** the toolchain that `xcrun -f swiftc` finds does not contain `libswiftCompatibilitySpan.dylib`
 - **THEN** the build continues without a linker option for the library
 
+#### Scenario: Another swift comes first in PATH
+
+- **WHEN** the `swift` in `PATH` belongs to another toolchain than the one that `xcrun` finds
+- **THEN** the build compiles with the one that `xcrun` finds
+
+##### Example: two toolchains
+
+- **GIVEN** a toolchain with the library that `xcrun` finds, and another `swift` first in `PATH`
+- **WHEN** the build runs
+- **THEN** the first one compiles, and its library is linked as optional
+
+#### Scenario: The result is somewhere else
+
+- **WHEN** an argument of the build changes the folder of the result
+- **THEN** the binaries come from that folder
+
+##### Example: a folder of its own for the build
+
+- **GIVEN** an older result in the usual folder
+- **WHEN** the build runs with `--scratch-path` and another folder
+- **THEN** `dist/OmlxConnectorMCP` is the one from the other folder
+
 
 <!-- @trace
-source: idd-41-release-binary-older-macos
-updated: 2026-12-26
+source: idd-44-one-toolchain
+updated: 2027-01-02
 code:
-  - .github/workflows/older-macos.yml
-tests:
-  - scripts/tests/check-release-binary.test.sh
+  - mine/proposal.md
+  - mine/specs/release-binary/spec.md
+  - .spectra.yaml
+  - mine/tasks.md
 -->
 
 ---

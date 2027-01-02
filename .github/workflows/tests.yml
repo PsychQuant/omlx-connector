@@ -1,0 +1,28 @@
+# Builds the package and runs every test that needs no oMLX, on a Mac (#40). Tests with a live
+# server stay a step of the release: see "Before a release" in CLAUDE.md.
+name: tests
+on:
+  push:
+    branches: [main]
+    paths-ignore: &unread   # neither the build nor a test reads these; anything else starts a Mac
+      - "*.md"   # only in the top folder: a test reads the ones in plugin/
+      - mcpb/*.md
+      - docs/**
+  pull_request:
+    paths-ignore: *unread
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:   # a newer push to a pull request replaces its run; every run on main ends
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: make test

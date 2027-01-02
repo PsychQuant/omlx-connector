@@ -4,7 +4,8 @@
 # build-release.sh signs and publishes the result. The GitHub Actions workflow starts it on
 # an older macOS. Both call this script, so both get binaries that are linked the same way.
 #
-# Extra arguments go to `swift build`, for example `-j 2`.
+# Extra arguments go to `swift build`, for example `-j 2`, also to the call that says where the
+# result is, because `--scratch-path` moves it (#44).
 
 set -euo pipefail
 
@@ -26,8 +27,9 @@ for library in "$TOOLCHAIN"/lib/swift-*/macosx/libswiftCompatibilitySpan.dylib; 
     BUILD_ARGUMENTS+=(-Xlinker -weak_library -Xlinker "$library")
 done
 
-swift build "${BUILD_ARGUMENTS[@]}" "$@"
-BUILT_DIR=$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)
+# `xcrun swift`, not the `swift` in PATH: it is the one of the toolchain searched above.
+xcrun swift build "${BUILD_ARGUMENTS[@]}" "$@"
+BUILT_DIR=$(xcrun swift build "${BUILD_ARGUMENTS[@]}" "$@" --show-bin-path)
 
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"

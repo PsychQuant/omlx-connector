@@ -3,6 +3,13 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Fixed
+
+- A damaged version file in `~/bin` no longer ends the updates of a program: the program is asked for
+  its version instead. (#59)
+
 ## 0.4.2 (2027-01-02)
 
 ### Added
