@@ -5,6 +5,7 @@ usage: fake-claude-server.py <log file> [key]. Prints its port on 127.0.0.1. Eac
 line in the log. With a key, all but /health answers 401 without it. The log never holds a key.
 """
 import json
+import socket; socket.getfqdn = lambda name="": name   # asks the DNS otherwise, for seconds on some Macs
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
