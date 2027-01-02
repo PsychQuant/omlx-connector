@@ -245,6 +245,8 @@ Sources/OmlxConnectorCore/          shared by both executables — keep it small
   Version.swift                     single source of truth for the version
   UpstreamWorkaround.swift          verified-baseline check + version ordering
   LoopbackPolicy.swift              the invariant, shared by every entry point
+  OmlxSettings.swift                oMLX's settings.json: server address and API key, read as Python reads it
+  JSONText.swift                    where JSON parsers read one text differently
 
 Sources/OmlxConnectorMCP/           usage 2 — Claude calls the local model
   main.swift                        flags, config resolution, startup guards
@@ -258,7 +260,6 @@ Sources/OmlxClaude/                 usage 1 — the local model is the agent
   main.swift                        preflight, staleness notice, exec into omlx launch
   LaunchSettings.swift              what the --settings override covers, and what it only reports
   ManagedSources.swift              every managed (policy) source Claude Code reads
-  OmlxServerFile.swift              server address in oMLX's settings.json, read as Python reads it
   ProbeTarget.swift                 address + credential resolution, loopback gate, argparse-compatible flag scan
   Help.swift                        command name + help text
 

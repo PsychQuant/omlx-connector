@@ -53,6 +53,7 @@ final class AuthTokenConfigTests: XCTestCase {
         for (server, address, expected) in [
             (#""host":"0.0.0.0""#, local, "k"), (#""host":"127.0.0.1, 192.168.0.9""#, local, "k"),
             (#""host":"localhost""#, local, "k"), (#""host":"localhost""#, "http://localhost:8000", nil),
+            (#""host":"Localhost""#, local, "k"), (#""host":"Localhost""#, "http://localhost:8000", nil),
             (#""host":"::1""#, "http://[::1]:8000", "k"), (#""host":"::1""#, local, nil),
             (#""host":"192.168.0.9""#, local, nil), (#""host":"192.168.0.9""#, "http://192.168.0.9:8000", nil),
             (#""host":7"#, local, nil), (#""port":80"#, "http://127.0.0.1", "k"),
@@ -69,7 +70,8 @@ final class AuthTokenConfigTests: XCTestCase {
         for (text, expected) in [
             (#"{"auth":{"api_key":"k"}}"#, "k"), (#"{"server":[],"auth":{"api_key":"k"}}"#, nil),
             (#"{"auth":{"api_key":""}}"#, nil), (#"{"auth":{"api_key":"a b"}}"#, nil), (#"{"auth":{"api_key":7}}"#, nil),
-            (#"{"auth":{"api_key":"old","api_key":"new"}}"#, nil), (#"{"auth":{"api_key":"k"},}"#, nil),
+            (#"{"auth":{"api_key":"old","api_key":"new"}}"#, nil),
+            (#"{"auth":{"api_key":"old"},"auth":{"api_key":"new"}}"#, nil), (#"{"auth":{"api_key":"k"},}"#, nil),
             ("{}", nil), ("not json", nil), ("", nil),
         ] as [(String, String?)] {
             try write(text, ".omlx")
@@ -109,6 +111,24 @@ final class AuthTokenConfigTests: XCTestCase {
         try handle.close()
         guard case .uncheckable = OmlxSettings.contents(environment: environment) else { return XCTFail("17 MB") }
         XCTAssertNil(try OmlxConfig.serverKey(for: URL(string: "http://127.0.0.1:8000")!, environment: environment))
+
+        // A link is followed, and one that leads nowhere is no file.
+        let elsewhere = home.appendingPathComponent("elsewhere.json")
+        for (target, expected) in [
+            (elsewhere.path, OmlxSettings.Contents.text("{}", path: file.path)), ("/nowhere/settings.json", .absent),
+            (file.path, .absent), ("/dev/null", .absent),
+        ] {
+            try "{}".write(to: elsewhere, atomically: true, encoding: .utf8)
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: target)
+            XCTAssertEqual(OmlxSettings.contents(environment: environment), expected, target)
+        }
+
+        // The file of the app that names the folder is checked in the same way.
+        let app = home.appendingPathComponent("Library/Application Support/oMLX")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        XCTAssertEqual(mkfifo(app.appendingPathComponent("base-path").path, 0o600), 0)
+        XCTAssertEqual(OmlxSettings.contents(environment: environment), .absent)
     }
 
     func testTheAdviceAfterARefusalDependsOnWhereTheKeyIsFrom() {
@@ -126,6 +146,34 @@ final class AuthTokenConfigTests: XCTestCase {
     func testTheProgramUsesTheKeyOfOmlx() throws {
         let server = try FakeHTTPServer { _ in .init(status: 200, body: #"{"models":[]}"#) }
         defer { server.stop() }
+        let (status, output) = try pingWithTheKeyOfOmlx(server)
+        XCTAssertEqual(status, 0, output)
+        XCTAssertEqual(server.received.map { $0.headers["authorization"] }, ["Bearer secret-7f3a"])
+        XCTAssertFalse(output.contains("secret-7f3a"), output)
+    }
+
+    // spectra-scenario: server-credential / oMLX answers with 401 / the key of oMLX is wrong
+    func testTheProgramSaysThatTheRefusedKeyIsFromTheSettings() throws {
+        let server = try FakeHTTPServer { _ in .init(status: 401, body: "{}") }
+        defer { server.stop() }
+        let (status, output) = try pingWithTheKeyOfOmlx(server)
+        XCTAssertNotEqual(status, 0, output)
+        XCTAssertTrue(output.contains("refused the API key from the settings of oMLX"), output)
+        XCTAssertFalse(output.contains("secret-7f3a"), output)
+
+        let other = try FakeHTTPServer { _ in .init(status: 401, body: "{}") }
+        defer { other.stop() }
+        let redirecting = try FakeHTTPServer { _ in
+            .init(status: 307, body: "", headers: ["Location": "http://127.0.0.1:\(other.port)/v1/models"])
+        }
+        defer { redirecting.stop() }
+        let held = try pingWithTheKeyOfOmlx(redirecting).output
+        XCTAssertTrue(held.contains("the key from the settings of oMLX was not sent"), held)
+        XCTAssertEqual(other.received.map { $0.headers["authorization"] }, [nil])
+    }
+
+    /// Runs the built program without `OMLX_TOKEN`, with settings of oMLX that name `server`.
+    private func pingWithTheKeyOfOmlx(_ server: FakeHTTPServer) throws -> (status: Int32, output: String) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("omlx-base-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -141,9 +189,7 @@ final class AuthTokenConfigTests: XCTestCase {
         try process.run()
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, output)
-        XCTAssertEqual(server.received.map { $0.headers["authorization"] }, ["Bearer secret-7f3a"])
-        XCTAssertFalse(output.contains("secret-7f3a"), output)
+        return (process.terminationStatus, output)
     }
 
     // spectra-scenario: server-credential / The value cannot be sent in a header / the message does not show the value

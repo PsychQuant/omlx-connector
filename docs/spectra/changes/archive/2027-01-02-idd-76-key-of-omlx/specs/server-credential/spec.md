@@ -81,14 +81,14 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 
 When oMLX answers with status 401, the server SHALL report one of three causes and what to do about it, and SHALL NOT repeat the text of the server:
 
-- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX. When the configured address is on this machine, it adds that the user can let oMLX skip the check for programs on this machine; otherwise, that the key goes to another machine only over `https`;
+- there is no key: the message says to set `OMLX_TOKEN` to the API key of oMLX. When the configured address is on this machine, it adds that a restart can be enough, because the key of oMLX is read at the start, and that the user can let oMLX skip the check for programs on this machine; otherwise, that the key goes to another machine only over `https`;
 - the key was sent: the message says that oMLX refused it and where the key comes from. For `OMLX_TOKEN` it says to set it to an API key of oMLX. For the settings of oMLX it says to restart the server after a change of the key, or to set `OMLX_TOKEN` when the address leads to another oMLX;
 - there is a key, but it was held back because the request was redirected to another address: the message says so.
 
 #### Scenario: oMLX answers with 401
 
 - **WHEN** oMLX answers a request with status 401
-- **THEN** the error names `OMLX_TOKEN` and the cause
+- **THEN** the error names the cause, and `OMLX_TOKEN` or the settings of oMLX as the place of the key
 
 ##### Example: no key is set
 
@@ -101,6 +101,12 @@ When oMLX answers with status 401, the server SHALL report one of three causes a
 - **GIVEN** a server that answers with 401, and the key `secret-7f3a`
 - **WHEN** the models are listed
 - **THEN** the error says that the server refused the key in `OMLX_TOKEN`
+
+##### Example: the key of oMLX is wrong
+
+- **GIVEN** settings of oMLX with the port of a server that answers with 401 and a key, and no `OMLX_TOKEN`
+- **WHEN** the program is started with `--ping`
+- **THEN** the error says that the server refused the key from the settings of oMLX
 
 ##### Example: the redirect target wants a key
 

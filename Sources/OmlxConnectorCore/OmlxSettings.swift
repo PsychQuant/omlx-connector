@@ -71,7 +71,7 @@ public enum OmlxSettings {
         // oMLX logs an OSError and carries on with its defaults; so does this.
         guard let isSmall = isSmallFile(path) else { return .absent }
         guard isSmall else {
-            return .uncheckable(path: path.path, reason: "it is not a file, or it is larger than 16 MB")
+            return .uncheckable(path: path.path, reason: "it is a pipe, or it is larger than 16 MB")
         }
         guard let data = try? Data(contentsOf: path) else { return .absent }
         guard String(data: data, encoding: .utf8) != nil else {
@@ -85,9 +85,14 @@ public enum OmlxSettings {
     /// that can be read as a file.
     private static func isSmallFile(_ url: URL) -> Bool? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
-            let type = attributes[.type] as? FileAttributeType, type != .typeDirectory
+            let type = attributes[.type] as? FileAttributeType
         else { return nil }
-        return type == .typeRegular && (attributes[.size] as? Int ?? .max) <= 16 << 20
+        switch type {
+        case .typeRegular: return (attributes[.size] as? Int ?? .max) <= 16 << 20
+        // A link here leads nowhere. oMLX gets nothing from any of these and uses its defaults.
+        case .typeDirectory, .typeSymbolicLink, .typeCharacterSpecial, .typeBlockSpecial, .typeSocket: return nil
+        default: return false
+        }
     }
 
     public static func server(

@@ -57,7 +57,8 @@ host, and refused to any other host. A redirect from `https` to `http` is refuse
 **The API key.** The key is the one in `OMLX_TOKEN`. When that is not set, it is the one
 in the settings file of oMLX on this machine, which the server only reads, and only if the
 configured address is the one in that file. The server cannot tell which program listens there: if
-it is an SSH forward to another machine, that machine gets the key. The key is sent with each
+it is an SSH forward to another machine, that machine gets the key. Give a forward another port
+than the one of the oMLX on this machine, or set `OMLX_TOKEN`. The key is sent with each
 request to the configured address, and nowhere else: a redirect to another address does not
 get it, and another machine gets it only over `https`, or through an SSH forward, which
 encrypts it. With a key and an `http` address on another machine, the server sends nothing at

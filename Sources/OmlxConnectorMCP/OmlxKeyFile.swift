@@ -31,8 +31,9 @@ extension OmlxConfig {
         else { return nil }
 
         // With its https turned on, oMLX offers http on 127.0.0.1 only.
-        let own = tls ? OmlxSettings.defaultHost : OmlxSettings.connectHost(servedHost ?? OmlxSettings.defaultHost)
-        guard bare(host) == (own == "localhost" ? OmlxSettings.defaultHost : bare(own)),
+        let served = tls ? OmlxSettings.defaultHost : OmlxSettings.connectHost(servedHost ?? OmlxSettings.defaultHost)
+        let own = bare(served) == "localhost" ? OmlxSettings.defaultHost : bare(served)
+        guard bare(host) == own,
             baseURL.port ?? 80 == servedPort ?? OmlxSettings.defaultPort
         else { return nil }
 
