@@ -89,32 +89,44 @@ END='($|[^A-Za-z0-9_.-])'
 READERS='cat|zcat|bat|g?head|g?tail|less|more|nl|tac|rev|g?cut|sort|uniq|paste|join|comm|column|fold|fmt|pr|expand|strings|xxd|od|hexdump|base64|diff|[ef]?grep|ggrep|zgrep|rg|ag|g?sed|[gmn]?awk|jq|tr|iconv|dd|pandoc|textutil|git[[:space:]]+(show|log|blame|diff|grep|cat-file)'
 SEARCHES='((rg|ag)'"$END"'|git[[:space:]]+grep'"$END"'|([ef]?grep|ggrep)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[rR]|--(dereference-)?recursive))'
 SCRIPT='(python[0-9.]*|node|ruby|perl|osascript|Rscript|(ba|z|da)?sh)[[:space:]]+([^|;&]*[[:space:]])?(-[A-Za-z]*[ceE]|-|<<)'
-# Only options whose letters are all known: in `-tcpp` the c is a part of a value.
-NO_LINES='[[:space:]](-[rRnHhiIswEFPv]*[lcq][rRnHhiIswEFPvlcq]*|--files|--files-with(out)?-match(es)?|--count|--quiet)($|[[:space:]])'
+# Only options whose letters are all known: in `-tcpp` the c is a part of a value, and so is what
+# follows the r of rg.
+no_lines() {
+    local letters='rRnHhiIswEFPv'
+    [[ "$1" =~ $START(rg|ag)$END ]] && letters='nHiIswFPv'
+    [[ "$1" =~ [[:space:]](-[$letters]*[lcq][${letters}lcq]*|--files|--files-with(out)?-match(es)?|--count|--quiet)($|[[:space:]]) ]]
+}
 LIMIT='(^|[[:space:]])(--include|--exclude|--glob|-g)[=[:space:]]*([^[:space:]]+)'
 
 # Writes each command of $1 on a line of its own. What stands in quotes is no separator, and the
-# quotes go away: my\ file, "my file" and my file are one name. Comments go away too. When a quote
-# has no end, as in the text of a <<, every separator counts.
+# quotes go away: my\ file, "my file" and my file are one name. Comments go away too.
+# This is not a whole shell. A command with a <<, a quote without an end, or a $( ) in quotes is
+# written twice more, cut at every separator and not cut at all, so that it rather asks.
 commands() {
     /usr/bin/awk -v RS='\001' -v q="'" '{
-        out = quote = ""
+        gsub(/\\\n/, " ")
+        out = quote = ""; unsure = index($0, "<<"); before = "\n"
         for (i = 1; i <= length($0); i++) {
             c = substr($0, i, 1)
-            if (c == "\\" && quote != q) { i++; c = substr($0, i, 1); out = out (c == "\n" ? " " : c) }
-            else if (quote == "" && c == "#" && (i == 1 || index(" \t\n;|&(", substr($0, i - 1, 1)))) {
+            if (c == "\\" && quote != q) { i++; out = out substr($0, i, 1); before = "x"; continue }
+            if (quote == "" && c == "#" && index(" \t\n;|&(", before)) {
                 while (i < length($0) && substr($0, i + 1, 1) != "\n") i++ }
-            else if (quote == "" && (c == q || c == "\"")) { quote = c; nested = 0 }
+            else if (quote == "" && (c == q || c == "\"")) quote = c
             else if (c == quote) quote = ""
-            else if (quote != "" && index(";|&<>\n", c)) out = out (nested ? (index("<>", c) ? c : "\n") : " ")
+            else if (quote != "" && index(";|&<>\n", c)) out = out " "
             else if (index(";|&", c)) out = out "\n"
             else {
-                if (quote == "\"" && (c == "`" || (c == "$" && substr($0, i + 1, 1) == "("))) nested = 1
+                if (quote == "\"" && (c == "`" || (c == "$" && substr($0, i + 1, 1) == "("))) unsure = 1
                 out = out c
             }
+            before = c
         }
-        if (quote != "") { out = $0; gsub(/[;|&]/, "\n", out); gsub(/["\\]/, "", out); gsub(q, "", out) }
         print out
+        if (unsure || quote != "") {
+            gsub(/["\\]/, ""); gsub(q, ""); cut = $0
+            gsub(/[;|&]/, "\n", cut); gsub(/\n/, " ")
+            print cut; print
+        }
     }' <<< "$1"
 }
 
@@ -131,7 +143,7 @@ command_shows() {
             rest=${rest/"${BASH_REMATCH[0]}"/}
         done
         if [[ "$part" =~ $START$SEARCHES ]]; then
-            [[ "$part" =~ $NO_LINES ]] && continue
+            no_lines "$part" && continue
             folders=""
             while IFS= read -r option; do
                 [[ -d "$option" ]] && folders+="$(/bin/realpath -q "$option")"$'\n'; done < <(paths "$rest")
