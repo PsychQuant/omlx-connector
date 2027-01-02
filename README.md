@@ -146,9 +146,11 @@ category in it; the other tools write the plain result.
 
 What this does not do:
 
-- It does not stop the agent from reading the files in another way. The skill in the plugin
-  tells it not to; a hook that refuses it is planned
-  ([#49](https://github.com/PsychQuant/omlx-connector/issues/49)).
+- It does not lock the files. In Claude Code, the plugin asks you before Claude opens the input or the
+  output of a file call in the same session, or shows it with a command such as `cat`; where nobody
+  can answer, it refuses. Once you have allowed it, it does not ask again for that file. It needs
+  macOS 15. It notices a mistake and is no barrier: a command can read a file without naming it, and
+  a copy is another file. Codex, Claude Desktop and others have only the instructions of the tools
 - It does not take back a text that is already in the conversation.
 - It does not know where a port leads. If you use
   [an oMLX on another Mac](#using-an-omlx-on-another-mac-you-own), the text goes to that Mac.

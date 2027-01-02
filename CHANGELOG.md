@@ -3,6 +3,14 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Added
+
+- After a local tool got a file by its path, the plugin for Claude Code asks you before Claude opens
+  that file or the result in the same session. Where nobody can answer, it refuses. It needs
+  macOS 15, and it cannot notice every command. (#49)
+
 ## 0.4.2 (2027-01-02)
 
 ### Added

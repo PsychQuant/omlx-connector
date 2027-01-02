@@ -29,7 +29,9 @@ When the content must not reach a cloud model:
    plain UTF-8 text. For a PDF or a Word file, use a tool that writes the text to a file and
    does not show it to you.
 3. Do not open the output either, and not the log of oMLX, which can quote the text. The
-   reply says whether the result was cut off, and nothing about the content.
+   reply says whether the result was cut off, and nothing about the content. The plugin asks
+   the user before some ways to read these files. It does not notice all of them, so this rule
+   holds also when nothing stops you. When it asks or refuses, do not try another way.
 4. Tell the user where the result is, and let them read it and judge it. When the reply says
    `cut_off`, tell them that the end is missing: the file does not show it.
 

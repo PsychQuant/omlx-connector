@@ -268,6 +268,7 @@ plugin/bin/                         distribution — one download path, two call
   verify-download.sh                checksum + Developer ID requirement; refuses on either
   omlx-connector-wrapper.sh         MCP server entry: delegates, then execs
 plugin/hooks/session-start.sh       usage-1 entry: delegates, tells the user what changed
+plugin/hooks/local-files.sh         asks before Claude reads a file that a local tool got by its path
 ```
 
 **Neither caller downloads anything itself.** They pass a binary name to
