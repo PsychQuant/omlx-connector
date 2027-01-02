@@ -12,6 +12,7 @@ trap '[ -z "$SERVER" ] || kill "$SERVER" 2> /dev/null; rm -rf "$WORK"' EXIT
 mkdir "$WORK/home"
 cat > "$WORK/omlx.py" <<'STUB'
 import http.server, json, sys
+import socket; socket.getfqdn = lambda name="": name   # asks the DNS otherwise, for seconds on some Macs
 class Handler(http.server.BaseHTTPRequestHandler):
     def answer(self, body):
         data = json.dumps(body).encode()
@@ -27,7 +28,7 @@ print(server.server_port, flush=True)
 server.serve_forever()
 STUB
 python3 -I "$WORK/omlx.py" > "$WORK/port" & SERVER=$!
-for _ in $(seq 100); do [ -s "$WORK/port" ] && break; sleep 0.05; done
+for _ in $(seq 600); do [ -s "$WORK/port" ] && break; sleep 0.05; done
 
 PASSED=0 FAILED=0
 # expect <name> <exit status> <text in the output> <input> [arguments...]
