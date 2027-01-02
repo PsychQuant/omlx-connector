@@ -134,15 +134,16 @@ to the tools:
 | **Text** | `text`, or `prompt` | the cloud model, then the local model |
 
 With a file, the server reads the text, sends it to oMLX and writes the result to a new file
-that only you can read. The reply holds the two paths, the size of the input, the model, the
-time, whether the result was cut off, and for `local_classify` whether the answer was one of
-your categories. It holds no text, no category and no quote from an error.
+that only you can read. The reply holds the name of the task, the two paths, the size of the input,
+the model, the time, whether the result was cut off, a fixed note, and for `local_classify` whether
+the answer was one of your categories. It holds no text, no category and no quote from an error.
 **You open the result, not the agent.**
 
 The new file cannot be hidden, in a hidden folder or in `~/Library` (cloud folders there are
 fine), because programs take settings from such files. On a disk without access rights, such as
-exFAT, others who use the disk can read the file. `local_classify` writes JSON with the
-category in it; the other tools write the plain result.
+exFAT, or one that was mounted to ignore ownership, others who use the disk can read the file. A
+cloud folder that you share passes it on to the others. `local_classify` writes JSON with the
+category, the answer of the model, the model and the time in it; the other tools write the plain result.
 
 What this does not do:
 
@@ -173,7 +174,7 @@ request, so a long one can fail or be cut off.
 $ OMLX_BASE_URL=https://api.example.com OmlxConnectorMCP --ping
 OmlxConnectorMCP: Refusing to send content to non-loopback host 'api.example.com'.
 This server exists so that content stays on this machine. If 'api.example.com' is a
-machine you own and you intend to send content there, set OMLX_ALLOW_REMOTE=1.
+machine you own, forward a port of this machine to it over SSH and use that address: [...]
 
 $ OMLX_URL=http://api.example.com:8000 omlx-claude
 omlx-claude: Refusing to run a session against non-loopback host 'api.example.com' (http://api.example.com:8000).
@@ -181,8 +182,7 @@ This command exists so that content stays on this machine, and the
 address resolved here is asserted into ANTHROPIC_BASE_URL above every
 settings file you write — so the whole session, and the API token, would
 go there.
-If 'api.example.com' is a machine you own and you intend that, set
-OMLX_ALLOW_REMOTE=1.
+[...]
 ```
 
 This is enforced in code rather than promised in documentation, because a privacy
@@ -211,10 +211,10 @@ such an address can name two machines.
 
 ## Requirements
 
-- macOS 14+, Apple silicon
+- macOS 15+, Apple silicon (oMLX needs the same)
 - [oMLX](https://github.com/jundot/omlx) running, with at least one model: on this Mac, or on
   [another Mac you own](#using-an-omlx-on-another-mac-you-own)
-- Swift 5.9+ to build from source
+- Swift 6.2.3+ to build from source
 
 ## Install
 
@@ -233,12 +233,13 @@ plugin's version. Restart Claude Code afterwards so the server loads.
 Download `omlx-connector-<version>.mcpb` from
 [Releases](https://github.com/PsychQuant/omlx-connector/releases/latest) and open it.
 The bundle carries the signed binary, so there is nothing else to install.
-Its settings have one field, **oMLX base URL** (default `http://127.0.0.1:8000`),
+The first field of its settings is **oMLX base URL** (default `http://127.0.0.1:8000`),
 passed to the server as `OMLX_BASE_URL`: set it when oMLX listens on another port. Include the `http://`; a value without a scheme stops the
 server at startup. An empty field means the default, and the loopback rule above
 still applies to whatever is entered. With an SSH forward, the text goes to the
 machine at the other end of it (see [PRIVACY.md](mcpb/PRIVACY.md)), and if that oMLX has a key,
-as it should, the bundle [cannot use it yet](#using-an-omlx-on-another-mac-you-own).
+enter that key in the second field, **oMLX API key**. Claude Desktop stores it as a secret. For the
+oMLX on this Mac the field can stay empty.
 
 ### Manual
 
@@ -287,6 +288,9 @@ cd omlx-connector
 make install     # builds and ad-hoc signs into ~/bin
 make test
 ```
+
+GitHub runs `make test` on a Mac for every pull request and every change of `main`, unless it changes
+only documents in the top folder, in `mcpb/` or in `docs/`.
 
 ### Usage 1 — running the agent itself on a local model
 
@@ -400,10 +404,10 @@ If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
+| `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Only the scheme, host and port count: a path other than `/v1` is refused. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any other host is refused |
 | `OMLX_TOKEN` | unset | API key of oMLX, if it requires one. If unset, the MCP server uses the key of the oMLX on this Mac: see [oMLX with an API key](#omlx-with-an-api-key) |
-| `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
+| `OMLX_MODEL` | unset | Default model id. If unset, a model for text is chosen: a loaded one before others, and among equals one that you marked in oMLX as a favorite or pinned. OCR, speech and hidden models are never chosen |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |
 
@@ -430,8 +434,7 @@ For [an oMLX on another Mac](#using-an-omlx-on-another-mac-you-own), or to use a
   key is then in a plain text file, so do not do this if you share or publish that file.
 - **Codex**: add `env = { OMLX_TOKEN = "..." }` to the server in `~/.codex/config.toml`. The
   same caution applies.
-- **Claude Desktop**: the bundle has no field for the key yet
-  ([#22](https://github.com/PsychQuant/omlx-connector/issues/22)).
+- **Claude Desktop**: enter the key in the field **oMLX API key** of the extension.
 
 To keep the key out of files, store it in the macOS keychain once, and read it from there in
 your shell profile. The first command asks for the key:
@@ -473,8 +476,7 @@ to the network.
 connector cannot see this: to it, the near end of the forward is an address on this machine. Use
 it only between machines you control.
 
-The Claude Desktop bundle cannot be used this way yet, because it has no field for the key
-([#22](https://github.com/PsychQuant/omlx-connector/issues/22)).
+In the Claude Desktop bundle, enter the address and the key in the two fields of its settings.
 
 ### Setup
 

@@ -4,7 +4,7 @@
   "display_name": "oMLX Connector",
   "version": "0.4.2",
   "description": "Delegate text work to a local model on oMLX, by file path when Claude must not see the content",
-  "long_description": "Lets Claude and other MCP clients hand off text work to a local model on oMLX, so material that must not be sent to a cloud API — recordings and transcripts of other people, unpublished research, client or student records — can still be summarized, rewritten, and classified. For such material, name a file instead of pasting the text: text in the conversation has already been sent to Claude. The server refuses non-loopback hosts unless explicitly permitted. Requires macOS on Apple silicon and a running oMLX server.",
+  "long_description": "Lets Claude and other MCP clients hand off text work to a local model on oMLX, so material that must not be sent to a cloud API — recordings and transcripts of other people, unpublished research, client or student records — can still be summarized, rewritten, and classified. For such material, name a file instead of pasting the text: text in the conversation has already been sent to Claude. The server refuses non-loopback hosts unless explicitly permitted. Requires macOS 15 or later on Apple silicon and a running oMLX server.",
   "author": {
     "name": "Che Cheng",
     "url": "https://github.com/PsychQuant"
@@ -35,7 +35,8 @@
       "command": "${__dirname}/server/OmlxConnectorMCP",
       "args": [],
       "env": {
-        "OMLX_BASE_URL": "${user_config.base_url}"
+        "OMLX_BASE_URL": "${user_config.base_url}",
+        "OMLX_TOKEN": "${user_config.api_key}"
       }
     }
   },
@@ -45,6 +46,13 @@
       "title": "oMLX base URL",
       "description": "Address of the oMLX server, starting with http://, e.g. http://127.0.0.1:18000 for oMLX on another local port. Leave empty for the default. Only 127.0.0.1 (or another 127.x.x.x address written as four plain numbers), localhost and [::1] are accepted. Any other host is refused, including this Mac's own network address or name. If the port is an SSH forward, the text goes to the machine at the other end of the forward, and so does the API key of the oMLX on this Mac when the address is the one in its settings: use another port for a forward.",
       "default": "http://127.0.0.1:8000",
+      "required": false
+    },
+    "api_key": {
+      "type": "string",
+      "title": "oMLX API key",
+      "description": "Only needed when oMLX requires a key and the address above is not the one in the settings of the oMLX on this Mac, for example an SSH forward to an oMLX on another Mac. Leave empty otherwise: the key of the oMLX on this Mac is then read from its settings.",
+      "sensitive": true,
       "required": false
     }
   },

@@ -16,6 +16,16 @@ final class RedirectPolicyTests: XCTestCase {
 
     private let loopbackBase = URL(string: "http://127.0.0.1:8000")!
 
+    // spectra-scenario: server-requests / A redirect names another scheme / schemes that are refused
+    /// `URLSession` does not follow these either, but the gate does not rely on it (#36).
+    func testOnlyHttpAndHttpsTargetsArePermitted() {
+        let base = URL(string: "http://127.0.0.1:8000")!
+        for target in ["file://localhost/etc/hosts", "ftp://127.0.0.1/", "data://127.0.0.1/x"] {
+            XCTAssertFalse(OmlxConfig.permitsRedirect(to: URL(string: target)!, base: base), target)
+        }
+        XCTAssertTrue(OmlxConfig.permitsRedirect(to: URL(string: "HTTP://127.0.0.1:1/")!, base: base))
+    }
+
     func testRedirectWithinThisMachineIsPermitted() {
         for target in [
             "http://127.0.0.1:8000/v1/chat/completions",

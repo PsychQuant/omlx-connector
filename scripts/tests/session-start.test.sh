@@ -77,5 +77,38 @@ download "another version is refused" "omlx-claude 9.9.8" no
 WANTED="" download "a program without a version is refused" "omlx-claude " no
 WANTED="" download "the newest release is installed when no version is asked for" "omlx-claude 9.9.8" yes
 
+# spectra-scenario: release-binary / The Mac has an older macOS / macOS 14
+printf '#!/bin/sh\necho 14.7\n' > "$WORK/net/sw_vers"; chmod +x "$WORK/net/sw_vers"
+download "nothing is installed on a macOS that is too old" "omlx-claude 9.9.9" no
+if grep -q "needs macOS 15, and this Mac has 14.7" "$WORK/err"; then PASSED=$((PASSED + 1)); else
+    FAILED=$((FAILED + 1)); echo "  FAIL — and the message says why: $(cat "$WORK/err")"; fi
+rm "$WORK/net/sw_vers"
+
+# marker <name> <marker, or "none"> <what the installed program answers> <version afterwards> [its script]
+marker() {
+    fresh; mkdir -p "$WORK/home/bin"
+    printf '#!/bin/sh\n%s\n' "${5:-echo "$3"}" > "$WORK/home/bin/omlx-claude"; chmod +x "$WORK/home/bin/omlx-claude"
+    [ "$2" = none ] || printf '%s\n' "$2" > "$WORK/home/bin/.omlx-claude.version"
+    local version
+    version=$(env -i HOME="$WORK/home" PATH="$WORK/net:/usr/bin:/bin" ANSWER="omlx-claude 9.9.9" \
+        bash "$WORK/plugin/bin/fetch-release-binary.sh" omlx-claude 9.9.9 2> "$WORK/err")
+    if [ "$version" = "$4" ]; then PASSED=$((PASSED + 1)); else
+        FAILED=$((FAILED + 1)); echo "  FAIL — $1: '$version' $(cat "$WORK/err")"; fi
+}
+marker "an older program is updated"                      1.0.0     "omlx-claude 1.0.0"  9.9.9
+marker "a newer program is kept"                          10.0.0    "omlx-claude 10.0.0" 10.0.0
+marker "a marker that is a word is ignored"               broken    "omlx-claude 1.0.0"  9.9.9
+marker "and the program is asked instead"                 broken    "omlx-claude 10.0.0" 10.0.0
+marker "so is half a marker"                              1.        "omlx-claude 10.0.0" 10.0.0
+marker "and an empty one"                                 ""        "omlx-claude 1.0.0"  9.9.9
+marker "without a marker the program is asked"            none      "omlx-claude 10.0.0" 10.0.0
+marker "a program that gives no version is replaced"      none      "no idea"            9.9.9
+marker "a version before a release is one too"            10.0.0-rc.1 "omlx-claude 1.0.0" 10.0.0-rc.1
+marker "two versions in one marker are none"              $'10.0.0\n10.0.0' "omlx-claude 1.0.0" 9.9.9
+marker "a line end of Windows is no damage"               $'10.0.0\r'      "omlx-claude 1.0.0" 10.0.0
+marker "only the first line of an answer counts"          none "" 10.0.0 'echo omlx-claude 10.0.0; echo more 1.0.0'
+marker "a program that prints without end is stopped"     none "" 10.0.0 'exec yes "omlx-claude 10.0.0"'
+marker "a program that hangs is stopped"                  none "" 9.9.9  'exec sleep 60'
+
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 12 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 28 ]

@@ -30,8 +30,8 @@ file that could be edited by accident:
 
 ```
 Refusing to send content to non-loopback host 'example.com'. This server exists so
-that content stays on this machine. If 'example.com' is a machine you own and you
-intend to send content there, set OMLX_ALLOW_REMOTE=1.
+that content stays on this machine. If 'example.com' is a machine you own, forward a
+port of this machine to it over SSH and use that address: [...]
 ```
 
 A host counts as this machine only in these spellings: `127.0.0.1` (or another 127.x.x.x
@@ -82,7 +82,14 @@ ships the binary inside it and makes no such request.
 
 This server holds no state between calls. It writes a file only when a call names an
 `output_path`. That file holds the result, only your user account can read it, and an
-existing file is never replaced.
+existing file is never replaced. Two places are an exception: a disk without access rights,
+such as exFAT or one that was mounted to ignore ownership, where others who use the disk can
+read the file, and a shared cloud folder, which passes it on. The reply to such a call holds the
+name of the task, the two paths, the size of the input, the model, the time, whether the result
+was cut off or is one of your categories, and a fixed note.
+
+An API key that you enter in the settings of the extension is stored by Claude Desktop as a
+secret. This server only reads it when it starts.
 
 The oMLX server it talks to may cache model state on disk (its KV cache), governed by
 oMLX's own settings, not by this server. See
