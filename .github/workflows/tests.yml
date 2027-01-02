@@ -20,6 +20,8 @@ jobs:
   test:
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      LC_ALL: en_US.UTF-8   # without it, bash cuts the Chinese texts of a test between bytes
     steps:
       - uses: actions/checkout@v7
         with:

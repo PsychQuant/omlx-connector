@@ -41,12 +41,14 @@ is_version() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)+([-+][0-9A-Za-z.+-]+)?$ ]]; }
 
 installed_version() {
     local version=""
-    [[ -f "$VERSION_FILE" ]] && version=$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null)
+    [[ -f "$VERSION_FILE" ]] && version=$(tr -d '\r' < "$VERSION_FILE" 2>/dev/null)
     if ! is_version "$version" && [[ -x "$BINARY" ]]; then
         # No usable marker but a binary is present — installed by hand or by `make install`.
         # Ask it rather than treating it as unknown, which would re-download and hit
         # the GitHub API on every single session.
-        version=$("$BINARY" --version < /dev/null 2>/dev/null | awk 'NR == 1 {print $NF}')
+        # A program that hangs or never stops printing must not hold up the session.
+        version=$(/usr/bin/perl -e 'alarm 5; exec @ARGV' "$BINARY" --version < /dev/null 2>/dev/null \
+            | awk '{print $NF; exit}')
     fi
     is_version "$version" && printf '%s\n' "$version"
 }
