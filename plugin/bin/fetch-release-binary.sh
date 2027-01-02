@@ -35,15 +35,22 @@ LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # wrapper's stdout is a JSON-RPC stream and a stray line there corrupts the protocol.
 say() { echo "$BINARY_NAME: $*" >&2; }
 
+# A word sorts after every number, so a damaged marker would count as newer than any release
+# and end all updates (#59).
+is_version() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)+([-+][0-9A-Za-z.+-]+)?$ ]]; }
+
 installed_version() {
-    if [[ -f "$VERSION_FILE" ]]; then
-        tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null
-    elif [[ -x "$BINARY" ]]; then
-        # No marker but a binary is present — installed by hand or by `make install`.
+    local version=""
+    [[ -f "$VERSION_FILE" ]] && version=$(tr -d '\r' < "$VERSION_FILE" 2>/dev/null)
+    if ! is_version "$version" && [[ -x "$BINARY" ]]; then
+        # No usable marker but a binary is present — installed by hand or by `make install`.
         # Ask it rather than treating it as unknown, which would re-download and hit
         # the GitHub API on every single session.
-        "$BINARY" --version 2>/dev/null | awk '{print $NF}'
+        # A program that hangs or never stops printing must not hold up the session.
+        version=$(/usr/bin/perl -e 'alarm 5; exec @ARGV' "$BINARY" --version < /dev/null 2>/dev/null \
+            | awk '{print $NF; exit}')
     fi
+    is_version "$version" && printf '%s\n' "$version"
 }
 
 INSTALLED_VERSION=$(installed_version)

@@ -285,6 +285,9 @@ make install     # builds and ad-hoc signs into ~/bin
 make test
 ```
 
+GitHub runs `make test` on a Mac for every pull request and every change of `main`, unless it changes
+only documents in the top folder, in `mcpb/` or in `docs/`.
+
 ### Usage 1 — running the agent itself on a local model
 
 ```bash

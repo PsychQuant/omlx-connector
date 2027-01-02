@@ -10,6 +10,7 @@ Loopback only, no egress; LoopbackPolicy accepts 127.0.0.1, so the binary's own 
 and address check run for real rather than being bypassed.
 """
 import json, sys
+import socket; socket.getfqdn = lambda name="": name   # asks the DNS otherwise, for seconds on some Macs
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 SERVED = "served-id-not-requested"

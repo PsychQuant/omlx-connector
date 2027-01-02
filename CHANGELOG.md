@@ -46,6 +46,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 - When writing a result fails, the error says that the file is empty only when that is known, another
   file at that path is never removed, and a call that is cancelled at the very end leaves no file.
   (#53)
+- A damaged version file in `~/bin` no longer ends the updates of a program: the program is asked for
+  its version instead. (#59)
 
 ## 0.4.2 (2027-01-02)
 
