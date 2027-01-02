@@ -15,7 +15,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 - A call with file paths that is cancelled before its file is complete leaves no file. (#48)
 - When `omlx-claude` refuses a host, a port or `OMLX_URL`, it repeats the value only when it looks
   like a host name, an IP address or a number, because it could hold a password. It names the
-  setting instead. For `password@host` it no longer advises `OMLX_ALLOW_REMOTE=1`. (#75)
+  setting instead. For `password@host` it no longer advises `OMLX_ALLOW_REMOTE=1`. The same goes
+  for the host of an `ANTHROPIC_BASE_URL` in settings that you pass or that are managed. (#75)
 
 ## 0.4.1 (2027-01-01)
 

@@ -132,7 +132,7 @@ enum ProbeTarget {
                 break
             case .values(let fileHost, let filePort, let fileTLS):
                 tls = fileTLS
-                if host == nil { (host, hostSource) = (fileHost, "server.host in oMLX's settings.json") }
+                if host == nil { (host, hostSource) = (fileHost, "the server settings of oMLX's settings.json") }
                 if port == nil, let filePort {
                     guard (1...65535).contains(filePort) else {
                         return .failure(.unusableAddress(detail: """
@@ -162,9 +162,12 @@ enum ProbeTarget {
             it can hold a password. Give only the name or the address, without http://, a user name \
             or a path.
             """)
-        let wholeIsPlain = tls || looksLikeHost(host ?? defaultHost)
         func refusal(_ error: LaunchError) -> Result<URL, LaunchError> {
-            .failure(wholeIsPlain ? error : withheld)
+            guard !tls, let host, !looksLikeHost(host) else { return .failure(error) }
+            return .failure(.unusableAddress(detail: """
+                The host in \(hostSource) is refused. It is not shown, because another entry of the \
+                list can hold a password. Give one host only.
+                """))
         }
         guard looksLikeHost(rawHost) else { return .failure(withheld) }
 
@@ -210,13 +213,21 @@ enum ProbeTarget {
     /// may be next to (`@`, then `%40`, a full-width `＠`, `;`) is never complete (#75).
     ///
     /// Letters outside ASCII are in, so that the message about them can name the host. A single
-    /// colon needs digits after it: `user:word` is no host. A `%` is for the zone of an IPv6
-    /// address (`fe80::1%en0`) only.
+    /// colon needs a port after it: `user:word` is no host. A `%` is for the zone of an IPv6
+    /// address (`fe80::1%en0`, `%25en0` in a URL) only.
+    ///
+    /// The list is split first. One expression for the whole list had two ways to read an entry,
+    /// and then a list of 16 entries took more than 20 seconds.
     static func looksLikeHost(_ value: String) -> Bool {
-        let name = #"[\p{L}\p{N}._-]*(?::[0-9]*)?"#
-        let ipv6 = #"\[?[0-9A-Fa-f.]*(?::[0-9A-Fa-f.]*){2,}(?:%[A-Za-z0-9]{1,16})?\]?(?::[0-9]*)?"#
-        let entry = #"\s*(?:\#(name)|\[\#(name)\]|\#(ipv6))\s*"#
-        return value.range(of: #"\A\#(entry)(?:,\#(entry))*\z"#, options: .regularExpression) != nil
+        let name = #"[\p{L}\p{N}._-]*"#
+        let port = "(?::[0-9]{0,5})?"
+        let zone = "(?:%(?:25)?(?:[A-Za-z][A-Za-z0-9._-]{0,15}|[0-9]{1,5}))?"
+        let ipv6 = "[0-9A-Fa-f.]*(?::[0-9A-Fa-f.]*){2,}" + zone
+        let entry = #"\A(?:\#(name)\#(port)|\[\#(name)\]\#(port)|\#(ipv6)|\[\#(ipv6)\]\#(port))\z"#
+        return value.split(separator: ",", omittingEmptySubsequences: false).allSatisfy {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                .range(of: entry, options: .regularExpression) != nil
+        }
     }
 
     /// A refused port as a message may repeat it: only one that looks like a number.

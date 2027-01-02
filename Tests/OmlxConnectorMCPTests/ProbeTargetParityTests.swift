@@ -312,6 +312,7 @@ final class RefusedAddressMessageTests: XCTestCase {
             "u:hunter2@\u{FE0F}gpu.lan", "hunter2@\u{301}gpu.lan", "u:hunter2\u{FF20}gpu.lan",
             #"u:hunter2\gpu.lan"#, "127.0.0.1;token=hunter2", "127.0.0.1&token=hunter2",
             "http://127.0.0.1;token=hunter2", "hunter2://127.0.0.1",
+            "::1%40hunter2", "ab::%40hunter2",
         ]
         for address in addresses {
             for remote in [[:], ["OMLX_ALLOW_REMOTE": "1"]] {
@@ -377,5 +378,29 @@ final class RefusedAddressMessageTests: XCTestCase {
         let text = message(["--host", "gpu.lan:12345,x@h"])
         XCTAssertFalse(text.contains("12345"), text)
         XCTAssertTrue(firstLine(text).contains("--host"), text)
+        XCTAssertTrue(firstLine(text).contains("another entry of the list"), text)
+    }
+
+    func testADigitsOnlyPasswordIsNotShown() {
+        XCTAssertFalse(message(["--host", "admin:12345678"]).contains("12345678"))
+    }
+
+    func testTheZoneOfAnIPv6AddressIsPartOfTheHost() {
+        for host in ["fe80::1%en0", "fe80::1%br-lan", "fe80::1%eth0.100", "fe80::1%vlan_1", "fe80::1%4",
+                     "[fe80::1%25en0]", "[fe80::1%25abcdefghijklmno]:8000", "::1", "[::1]:8000"] {
+            XCTAssertTrue(ProbeTarget.looksLikeHost(host), host)
+        }
+    }
+
+    /// One expression for the whole list took more than 20 seconds for each of the first two.
+    func testALongListIsReadAtOnce() {
+        let lists = [
+            String(repeating: " ,", count: 16) + "@", String(repeating: "1:2:3:4:5:6:7:8,", count: 24) + "@",
+            String(repeating: "1:2:3:4:5:6:7:8,", count: 2000) + "@", String(repeating: " ", count: 5000) + "@",
+            String(repeating: "1:", count: 5000) + "@", String(repeating: "a", count: 5000) + "@",
+        ]
+        let start = Date()
+        for list in lists { XCTAssertFalse(ProbeTarget.looksLikeHost(list)) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
     }
 }
