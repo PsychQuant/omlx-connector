@@ -42,3 +42,20 @@ The check SHALL compare every required library of the binary with the list `REQU
 - **GIVEN** a text file named `text`
 - **WHEN** the check runs on `./text`
 - **THEN** the output contains `is ./text a macOS binary`, and the check exits with status 1
+
+## ADDED Requirements
+
+### Requirement: The plugin does not download for a macOS that is too old
+
+Before it downloads a program, the plugin SHALL compare the macOS of this Mac with the oldest one that the package supports. When it is older, the plugin SHALL download nothing, SHALL name both versions, and SHALL keep a program that is installed.
+
+#### Scenario: The Mac has an older macOS
+
+- **WHEN** the plugin wants a newer program on a macOS that is too old
+- **THEN** it downloads nothing and says which macOS the program needs
+
+##### Example: macOS 14
+
+- **GIVEN** macOS 14.7 and no installed program
+- **WHEN** the plugin wants version 9.9.9
+- **THEN** it installs nothing, and the message contains `needs macOS 15, and this Mac has 14.7`

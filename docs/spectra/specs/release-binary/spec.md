@@ -126,7 +126,9 @@ The check SHALL compare every required library of the binary with the list `REQU
 source: idd-46-swift-sdk-1
 updated: 2027-01-02
 code:
-  - .spectra.yaml
+  - .github/workflows/older-macos.yml
+tests:
+  - scripts/tests/check-release-binary.test.sh
 -->
 
 ---
@@ -211,4 +213,29 @@ code:
   - .github/workflows/older-macos.yml
 tests:
   - scripts/tests/check-release-binary.test.sh
+-->
+
+---
+### Requirement: The plugin does not download for a macOS that is too old
+
+Before it downloads a program, the plugin SHALL compare the macOS of this Mac with the oldest one that the package supports. When it is older, the plugin SHALL download nothing, SHALL name both versions, and SHALL keep a program that is installed.
+
+#### Scenario: The Mac has an older macOS
+
+- **WHEN** the plugin wants a newer program on a macOS that is too old
+- **THEN** it downloads nothing and says which macOS the program needs
+
+##### Example: macOS 14
+
+- **GIVEN** macOS 14.7 and no installed program
+- **WHEN** the plugin wants version 9.9.9
+- **THEN** it installs nothing, and the message contains `needs macOS 15, and this Mac has 14.7`
+
+<!-- @trace
+source: idd-46-swift-sdk-1
+updated: 2027-01-02
+code:
+  - plugin/bin/fetch-release-binary.sh
+tests:
+  - scripts/tests/session-start.test.sh
 -->
