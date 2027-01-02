@@ -206,10 +206,10 @@ such an address can name two machines.
 
 ## Requirements
 
-- macOS 14+, Apple silicon
+- macOS 15+, Apple silicon (oMLX needs the same)
 - [oMLX](https://github.com/jundot/omlx) running, with at least one model: on this Mac, or on
   [another Mac you own](#using-an-omlx-on-another-mac-you-own)
-- Swift 5.9+ to build from source
+- Swift 6.2.3+ to build from source
 
 ## Install
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The release binary has to start on macOS 14 and later, although the Mac that builds it is newer and has libraries that older systems lack. This capability describes how the binary is linked, what is checked before it is sent to Apple, and what stops packaging.
+The release binary has to start on macOS 15 and later, although the Mac that builds it is newer and has libraries that older systems lack. This capability describes how the binary is linked, what is checked before it is sent to Apple, and what stops packaging.
 
 ### Terms
 
@@ -15,9 +15,9 @@ The release binary has to start on macOS 14 and later, although the Mac that bui
 ### Limits
 
 - The build looks for the library in the toolchain that `xcrun -f swiftc` finds, and compiles with the `swift` that comes first in `PATH`. These can be two toolchains. When the library is then linked as required, the check finds it.
-- The check does not find a function that a newer macOS added to a library that macOS 14 also has.
+- The check does not find a function that a newer macOS added to a library that macOS 15 also has.
 - Starting the binary does not show whether code that runs later needs the missing library.
-- The binary is started on macOS 15 in GitHub Actions. GitHub offers no macOS 14, so nothing here runs on macOS 14.
+- The binary is started in GitHub Actions on a recent version of macOS 15, not on 15.0.
 
 ## Requirements
 
@@ -80,7 +80,7 @@ tests:
 ---
 ### Requirement: The check accepts only listed required libraries
 
-The check SHALL compare every required library of the binary with the list `REQUIRED_LIBRARIES` in `scripts/check-release-binary.sh`, and SHALL fail for each one that is not on it. The list holds the libraries that version 0.2.1 required. Whoever adds a library to the list has to make sure that macOS 14 has it. The check cannot see this. `libswiftCompatibilitySpan.dylib` is not on the list. The check SHALL also fail when it finds no required library, because a macOS program has at least one.
+The check SHALL compare every required library of the binary with the list `REQUIRED_LIBRARIES` in `scripts/check-release-binary.sh`, and SHALL fail for each one that is not on it. The list holds the libraries that version 0.2.1 required and those that swift-sdk 1.0.0 added. Whoever adds a library to the list has to make sure that macOS 15 has it. The check cannot see this. `libswiftCompatibilitySpan.dylib` is not on the list. The check SHALL also fail when it finds no required library, because a macOS program has at least one.
 
 #### Scenario: Every required library is listed
 
@@ -123,8 +123,8 @@ The check SHALL compare every required library of the binary with the list `REQU
 
 
 <!-- @trace
-source: idd-41-release-binary-older-macos
-updated: 2026-12-26
+source: idd-46-swift-sdk-1
+updated: 2027-01-02
 code:
   - .github/workflows/older-macos.yml
 tests:
@@ -213,4 +213,29 @@ code:
   - .github/workflows/older-macos.yml
 tests:
   - scripts/tests/check-release-binary.test.sh
+-->
+
+---
+### Requirement: The plugin does not download for a macOS that is too old
+
+Before it downloads a program, the plugin SHALL compare the macOS of this Mac with the oldest one that the package supports. When it is older, the plugin SHALL download nothing, SHALL name both versions, and SHALL keep a program that is installed.
+
+#### Scenario: The Mac has an older macOS
+
+- **WHEN** the plugin wants a newer program on a macOS that is too old
+- **THEN** it downloads nothing and says which macOS the program needs
+
+##### Example: macOS 14
+
+- **GIVEN** macOS 14.7 and no installed program
+- **WHEN** the plugin wants version 9.9.9
+- **THEN** it installs nothing, and the message contains `needs macOS 15, and this Mac has 14.7`
+
+<!-- @trace
+source: idd-46-swift-sdk-1
+updated: 2027-01-02
+code:
+  - plugin/bin/fetch-release-binary.sh
+tests:
+  - scripts/tests/session-start.test.sh
 -->

@@ -7,6 +7,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 ### Changed
 
+- The MCP server and `omlx-claude` need macOS 15, as oMLX itself does. Until now it was macOS 14.
+  (#46)
 - A path in `OMLX_BASE_URL` stops the server with a message. Until now it was dropped without a word,
   and the requests went to the wrong address. `/v1` is still accepted, because it is what other
   programs want there. (#31)
@@ -18,6 +20,12 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 ### Fixed
 
+- The MCP server uses no CPU while it waits. Before, each copy looked for input every 10
+  milliseconds, and every open Claude Code session has one. It now uses swift-sdk 1.0.0. (#46)
+- Two long answers at the same time no longer get mixed, text that starts with `data:` is accepted,
+  and a text of several megabytes is read much faster. One message can have 16 MiB. A longer one
+  ends the server. (#46)
+- On a macOS that is too old, the plugin says so and keeps the program that is installed. (#46)
 - An error of oMLX without any text says so, and one that is not UTF-8 is shown as far as it can be
   read. (#37)
 - When the system reports neither an answer nor an error to a request, that call fails. Before, it
