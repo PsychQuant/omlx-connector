@@ -78,6 +78,12 @@ final class AuthTokenConfigTests: XCTestCase {
             XCTAssertEqual(try key(local), expected, text)
         }
 
+        for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian, .utf32LittleEndian] {
+            let data = try XCTUnwrap(#"{"auth":{"api_key":"k"}}"#.data(using: encoding))
+            try data.write(to: home.appendingPathComponent(".omlx/settings.json"))
+            XCTAssertNil(try key(local), "\(encoding)")
+        }
+
         // The folder can be elsewhere.
         try write(#"{"auth":{"api_key":"moved"}}"#, "models")
         try write(#"{"auth":{"api_key":"written"}}"#, "disk")
@@ -127,7 +133,12 @@ final class AuthTokenConfigTests: XCTestCase {
         // The file of the app that names the folder is checked in the same way.
         let app = home.appendingPathComponent("Library/Application Support/oMLX")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        XCTAssertEqual(mkfifo(app.appendingPathComponent("base-path").path, 0o600), 0)
+        let named = app.appendingPathComponent("base-path")
+        try "{}".write(to: home.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
+        try "~".write(to: named, atomically: true, encoding: .utf8)
+        let found = OmlxSettings.contents(environment: environment)
+        guard case .text("{}", _) = found else { return XCTFail("\(found)") }
+        try ("~" + String(repeating: "\n", count: 17 << 20)).write(to: named, atomically: true, encoding: .utf8)
         XCTAssertEqual(OmlxSettings.contents(environment: environment), .absent)
     }
 
@@ -317,7 +328,7 @@ final class AuthTokenRequestTests: XCTestCase {
             let server = try FakeHTTPServer { _ in .init(status: 500, body: body) }
             defer { server.stop() }
             let message = await failure(client(for: server, key: key))
-            XCTAssertTrue(message.contains("bad [OMLX_TOKEN]"), message)
+            XCTAssertTrue(message.contains("bad [API key]"), message)
         }
     }
 
@@ -500,7 +511,7 @@ final class AuthTokenRequestTests: XCTestCase {
             defer { server.stop() }
             let message = await failure(client(for: server))
             XCTAssertFalse(message.contains("secre"), message)
-            XCTAssertTrue(message.contains(text.hasPrefix("bad") ? "bad header: Bearer [OMLX_TOKEN]" : padding), message)
+            XCTAssertTrue(message.contains(text.hasPrefix("bad") ? "bad header: Bearer [API key]" : padding), message)
         }
     }
 }

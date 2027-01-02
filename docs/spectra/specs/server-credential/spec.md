@@ -14,6 +14,7 @@ An oMLX server can require an API key. This capability describes how the MCP ser
 
 - A key in an environment variable can be read by every program that the MCP client starts with the same environment. A key in the settings of oMLX can be read by every program of the user.
 - An SSH forward to another machine that uses the very port of oMLX on this machine cannot be told apart from it. Without `OMLX_TOKEN`, the other oMLX then gets the key of this one.
+- oMLX refuses a settings file with a wrong value in some other entry and then uses its defaults. This server does not check the other entries.
 - The key is read when the server starts. After a change in oMLX the server has to be started again.
 - The server does not check before the first request whether oMLX needs a key.
 
@@ -146,19 +147,19 @@ No error message of the server SHALL contain the key, also when the answer of oM
 #### Scenario: oMLX repeats the key in an error
 
 - **WHEN** oMLX answers with an error whose text contains the key
-- **THEN** the message shows `[OMLX_TOKEN]` in its place
+- **THEN** the message shows `[API key]` in its place
 
 ##### Example: an error that repeats the header
 
 - **GIVEN** a server that answers with status 500 and the text `bad header: Bearer secret-7f3a`, and the key `secret-7f3a`
 - **WHEN** the models are listed
-- **THEN** the error contains `bad header: Bearer [OMLX_TOKEN]` and does not contain `secret-7f3a`
+- **THEN** the error contains `bad header: Bearer [API key]` and does not contain `secret-7f3a`
 
 ##### Example: other spellings of the key
 
 - **GIVEN** a key with a quotation mark, a backslash and a slash in it
 - **WHEN** an error of oMLX has that key with a control character inside, or as raw JSON with the characters escaped
-- **THEN** the message shows `[OMLX_TOKEN]` in its place
+- **THEN** the message shows `[API key]` in its place
 
 ##### Example: a redirect that repeats the key
 

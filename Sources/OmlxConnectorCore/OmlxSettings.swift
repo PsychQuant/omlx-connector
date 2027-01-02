@@ -77,11 +77,15 @@ public enum OmlxSettings {
         guard String(data: data, encoding: .utf8) != nil else {
             return .uncheckable(path: path.path, reason: "it is not UTF-8")
         }
+        // UTF-16 without a mark passes as UTF-8. JSONSerialization recognizes it, Python does not.
+        guard !data.contains(0) else {
+            return .uncheckable(path: path.path, reason: "it has a null character, which Python refuses")
+        }
         // Not that string: it has lost the byte order mark.
         return .text(String(decoding: data, as: UTF8.self), path: path.path)
     }
 
-    /// Whether reading it ends soon: a pipe would wait for a writer. Nil when there is nothing
+    /// Whether reading it ends soon: a pipe can wait for a writer. Nil when there is nothing
     /// that can be read as a file.
     private static func isSmallFile(_ url: URL) -> Bool? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
