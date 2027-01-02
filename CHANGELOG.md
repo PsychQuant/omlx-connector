@@ -3,6 +3,22 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Changed
+
+- The MCP server and `omlx-claude` need macOS 15, as oMLX itself does. Until now it was macOS 14.
+  (#46)
+
+### Fixed
+
+- The MCP server uses no CPU while it waits. Before, each copy looked for input every 10
+  milliseconds, and every open Claude Code session has one. It now uses swift-sdk 1.0.0. (#46)
+- Two long answers at the same time no longer get mixed, text that starts with `data:` is accepted,
+  and a text of several megabytes is read much faster. One message can have 16 MiB. A longer one
+  ends the server. (#46)
+- On a macOS that is too old, the plugin says so and keeps the program that is installed. (#46)
+
 ## 0.4.2 (2027-01-02)
 
 ### Added
