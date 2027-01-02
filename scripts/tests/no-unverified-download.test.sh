@@ -64,7 +64,7 @@ DELEGATOR_PATHS="bin/omlx-connector-wrapper.sh hooks/session-start.sh"
 # cannot be listed (see above), so its contents are pinned: read the change, then set the new sum
 # with `shasum -a 256 plugin/hooks/local-files.sh`.
 PINNED_PATH="hooks/local-files.sh"
-PINNED_SUM="9e27b8ae2ba982fc1a51a7e930687cc39281f9ffd52230870f52cb6fa3d0fb62"
+PINNED_SUM="bc641ecc271f3c4a004c155ed97043eab09d92d07c3648555d8c933b43d85baa"
 
 # Files that are data, not code. Anything else unlisted is a failure by default.
 DATA_PATHS=".claude-plugin/plugin.json .mcp.json CLAUDE.md hooks/hooks.json skills/local-delegation/SKILL.md"

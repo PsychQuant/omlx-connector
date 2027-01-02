@@ -43,6 +43,9 @@ expect asks "by another spelling"                PreToolUse Read "$(path "$WORK/
 expect asks "a search in the folder"             PreToolUse Grep '{"pattern":"s","output_mode":"content"}'
 expect asks "a search in the file"               PreToolUse Grep "$(path "$WORK/link.txt" path | /usr/bin/jq '. + {output_mode: "content"}')"
 expect nothing "a search in other files"         PreToolUse Grep '{"pattern":"s","output_mode":"content","glob":"*.swift"}'
+expect asks "a search in all but one"            PreToolUse Grep '{"pattern":"s","output_mode":"content","glob":"!*.swift"}'
+expect asks "a search in two kinds"              PreToolUse Grep '{"pattern":"s","output_mode":"content","glob":"*.swift *.txt"}'
+expect asks "a pattern with braces"              PreToolUse Grep '{"pattern":"s","output_mode":"content","glob":"*.{swift,txt}"}'
 expect nothing "a search that the user allowed"  PostToolUse Grep '{"pattern":"s","output_mode":"content"}'
 expect asks "forgets nothing"                    PreToolUse Read "$(path "$WORK/a b/talk.txt")"
 expect nothing "a search that shows names only"  PreToolUse Grep '{"pattern":"s"}'
@@ -50,12 +53,16 @@ expect nothing "a search that shows names only"  PreToolUse Grep '{"pattern":"s"
 for command in "cd sub; cat ../talk.txt" "cat TALK.txt" "cat ta'lk'.txt" "head -3 ../link.txt" "cat t*.txt" "cat t*" "sed -n 1,5p talk.txt | wc" \
     "ls && LC_ALL=C /usr/bin/tail talk.txt" "wc < talk.txt" "iconv -f big5 talk.txt" "git show HEAD:talk.txt" "find . -exec cat talk.txt" \
     "python3 -c \"import os; print(open('talk.txt').read())\"" $'python3 - <<X\nprint(open("talk.txt").read())\nX' \
-    "grep -rn secret ." "grep -rn secret" "rg secret" "rg secret -g '*.txt'" "grep -r --include='*.txt' s ." "git grep secret" 'x=$(cat talk.txt)'; do
+    "grep -rn secret ." "grep -rn secret" "rg secret" "rg secret -g '*.txt'" "grep -r --include='*.txt' s ." "git grep secret" 'x=$(cat talk.txt)' \
+    "grep -rn -C 3 secret ." "rg -C 3 secret" "rg -tcpp secret" "grep -E 'a|b' talk.txt" "awk '{print; x}' talk.txt" "sed -n '1p;2p' talk.txt" \
+    "grep -rl x $WORK/home; rg secret" "rg x -g '*.swift'; rg secret" "rg x -g '!talk.txt' -g '!new.txt' && rg secret" "rg s -g '*.{txt,md}'" \
+    "bash -c 'cd sub; cat ../talk.txt'" "jq '.a | .b' talk.txt"; do
     expect asks "$command" PreToolUse Bash "$(run "$command")"
 done
 for command in "ls -l talk.txt && open talk.txt" "cat o*.txt" "ls -l talk.txt | head -1" "rm talk.txt; python3 build.py" "cat my-talk.txt" \
     "git commit -m 'cut talk.txt from the list'" "cat talk.txt.md" "grep -rl secret ." "grep -r --include='*.swift' s ." "rg x -g '!talk.txt' -g '!new.txt'" \
-    "grep -rn x $WORK/home" "node build.js --outdir talk" "mv talk.txt talk.txt"; do
+    "grep -rn x $WORK/home" "node build.js --outdir talk" "mv talk.txt talk.txt" \
+    "grep -rlE 's|t' ." "echo 'cat talk.txt'" "grep -E 'a|b' other.txt && ls talk.txt"; do
     expect nothing "$command" PreToolUse Bash "$(run "$command")"
 done
 for call in 'Grep {"pattern":"s","output_mode":"content"}' "Bash $(run "cat talk.txt sub/new.txt" | /usr/bin/jq -c .)"; do
@@ -93,4 +100,4 @@ if [ -z "$(find "$WORK/data" -type f -perm +077; find "$WORK/data/local-files" -
     FAILED=$((FAILED + 1)); echo "  FAIL — only the user can read the list"; fi
 
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 69 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 87 ]

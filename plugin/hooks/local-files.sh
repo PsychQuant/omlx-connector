@@ -53,11 +53,10 @@ if [[ "$TOOL" == mcp__*__local_* ]]; then
 fi
 [[ -d "$LIST" ]] || exit 0
 
-shopt -s nocasematch   # as the disk of a Mac does
 NAMES=""       # the parts of a command that show a file which they name
 WORDS=()       # files that these parts name in another way: by a link or a pattern
-FOLDERS=()     # folders whose files a search shows
-GLOBS=()       # only files like these, when there are any
+# Searches, each with its own limits, at the same index. Lists have one entry on each line.
+IN_FOLDERS=() ONLY=() WITHOUT=()
 
 # The words of $1 that are paths, with patterns expanded. Nothing is run.
 paths() {
@@ -69,58 +68,110 @@ paths() {
     done < <(tr -s ' \t<>()=`$' '\n' <<< "$1" | head -200)
 }
 
-START='(^|[({`]|(^|[[:space:]])(xargs|-exec|sudo|time|env|nice|nohup|do|then|else)[[:space:]])[[:space:]]*([a-z_][a-z0-9_]*=[^[:space:]]*[[:space:]]+)*([^[:space:]]*/)?'
-END='($|[^a-z0-9_.-])'
+# search <folders> <patterns, with ! for files that it leaves out>
+# A pattern that is more than a name with * and ? is not read: then the search counts as one of all files.
+search() {
+    local pattern only="" without=""
+    while IFS= read -r pattern; do
+        case "$pattern" in
+            "") ;;
+            '!'*[][{}/,\\]*) ;;
+            '!'*) without+="${pattern#!}"$'\n' ;;
+            *[][{}/,\\]*) only+='*'$'\n' ;;
+            *) only+="$pattern"$'\n' ;;
+        esac
+    done <<< "$2"
+    IN_FOLDERS+=("$1") ONLY+=("$only") WITHOUT+=("$without")
+}
+
+START='(^|[({`]|(^|[[:space:]])(xargs|-exec|sudo|time|env|nice|nohup|do|then|else)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*([^[:space:]]*/)?'
+END='($|[^A-Za-z0-9_.-])'
 READERS='cat|zcat|bat|g?head|g?tail|less|more|nl|tac|rev|g?cut|sort|uniq|paste|join|comm|column|fold|fmt|pr|expand|strings|xxd|od|hexdump|base64|diff|[ef]?grep|ggrep|zgrep|rg|ag|g?sed|[gmn]?awk|jq|tr|iconv|dd|pandoc|textutil|git[[:space:]]+(show|log|blame|diff|grep|cat-file)'
-SEARCH='((rg|ag)'"$END"'|git[[:space:]]+grep'"$END"'|([ef]?grep|ggrep)[[:space:]](.*[[:space:]])?(-[a-z]*r|--recursive))'
-SCRIPT='(python[0-9.]*|node|ruby|perl|osascript|Rscript)[[:space:]]+([^|;&]*[[:space:]])?(-[a-z]*[ce]|-|<<)'
+SEARCHES='((rg|ag)'"$END"'|git[[:space:]]+grep'"$END"'|([ef]?grep|ggrep)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[rR]|--(dereference-)?recursive))'
+SCRIPT='(python[0-9.]*|node|ruby|perl|osascript|Rscript|(ba|z|da)?sh)[[:space:]]+([^|;&]*[[:space:]])?(-[A-Za-z]*[ceE]|-|<<)'
+# Only options whose letters are all known: in `-tcpp` the c is a part of a value.
+NO_LINES='[[:space:]](-[rRnHhiIswEFPv]*[lLcq][rRnHhiIswEFPvlLcq]*|--files|--files-with(out)?-match(es)?|--count|--quiet)($|[[:space:]])'
+LIMIT='(--include|--exclude|--glob|-g)[=[:space:]]*([^[:space:]]+)'
+
+# Writes each command of $1 on a line of its own. What stands in quotes is no separator, and the
+# quotes go away: my\ file, "my file" and my file are one name.
+commands() {
+    /usr/bin/awk -v RS='\001' -v q="'" '{
+        for (i = 1; i <= length($0); i++) {
+            c = substr($0, i, 1)
+            if (c == "\\" && quote != q) { i++; c = substr($0, i, 1); if (c == "\n") c = " "; printf "%s", c }
+            else if (quote == "" && (c == q || c == "\"")) quote = c
+            else if (c == quote) quote = ""
+            else if (quote != "" && index(";|&<>\n", c)) printf " "
+            else if (index(";|&", c)) printf "\n"
+            else printf "%s", c
+        }
+        print ""
+    }' <<< "$1"
+}
 
 command_shows() {
-    local command=${1//[\\\"\']/} part word   # my\ file, "my file" and my file are one name
-    # A script can name the file after a ; of its own.
-    if [[ "$command" =~ $START$SCRIPT ]]; then NAMES=$command; fi
+    local part rest folders limits option
+    if [[ "${1//[\\\"\']/}" =~ $START$SCRIPT ]]; then NAMES=${1//[\\\"\']/}; fi   # it can name the file anywhere
     while IFS= read -r part; do
-        if [[ "$part" =~ $START($READERS)$END || "$part" == *"<"* ]]; then NAMES+=$'\n'$part; else continue; fi
-        [[ "$part" =~ $START$SEARCH ]] || continue
-        [[ "$part" =~ [[:space:]](-[a-z]*[lcq]|--files[a-z-]*|--count)($|[[:space:]]) ]] && continue   # shows no lines
-        while IFS= read -r word; do [[ -d "$word" ]] && FOLDERS+=("$(/bin/realpath -q "$word")"); done < <(paths "$part")
-        [[ ${#FOLDERS[@]} -gt 0 ]] || FOLDERS=("$(/bin/realpath -q "$FOLDER")")
-        while [[ "$part" =~ (--include[=[:space:]]|-g[[:space:]]*|--glob[=[:space:]])([^![:space:]][^[:space:]]*) ]]; do
-            GLOBS+=("${BASH_REMATCH[2]}"); part=${part/"${BASH_REMATCH[0]}"/}; done
-    done < <(tr ';|&' '\n' <<< "$command")
-    # A file that a search leaves out is named, and not shown.
-    while [[ "$NAMES" =~ (--exclude[=[:space:]]|-g[[:space:]]*!|--glob[=[:space:]]!)[^[:space:]]+ ]]; do
-        LEFT_OUT+=" ${BASH_REMATCH[0]} "; NAMES=${NAMES/"${BASH_REMATCH[0]}"/}; done
-    [[ -z "$NAMES" ]] || while IFS= read -r word; do WORDS+=("$word"); done < <(paths "$NAMES")
+        [[ "$part" =~ $START($READERS)$END || "$part" == *"<"* ]] || continue
+        rest=$part limits=""
+        while [[ "$rest" =~ $LIMIT ]]; do
+            option=${BASH_REMATCH[2]}
+            [[ "${BASH_REMATCH[1]}" != --exclude ]] || option="!$option"
+            limits+="$option"$'\n'
+            rest=${rest/"${BASH_REMATCH[0]}"/}
+        done
+        if [[ "$part" =~ $START$SEARCHES ]]; then
+            [[ "$part" =~ $NO_LINES ]] && continue
+            folders=""
+            while IFS= read -r option; do
+                [[ -d "$option" ]] && folders+="$(/bin/realpath -q "$option")"$'\n'; done < <(paths "$rest")
+            search "${folders:-$(/bin/realpath -q "$FOLDER")}" "$limits"
+            part=$rest   # a file that the search leaves out is named, and not shown
+        fi
+        NAMES+=$'\n'$part
+    done < <(commands "$1")
+    [[ -z "$NAMES" ]] || while IFS= read -r option; do WORDS+=("$option"); done < <(paths "$NAMES")
 }
-LEFT_OUT=""
 
 case "$TOOL" in
     Read|Edit) WORDS=("$(full "$FILE")") ;;
     Grep)
         [[ "$MODE" == content ]] || exit 0
         word=$(full "${SEARCHED:-.}")
-        if [[ -d "$word" ]]; then FOLDERS=("$(/bin/realpath -q "$word")"); else WORDS=("$word"); fi
-        [[ -z "$GLOB" ]] || GLOBS=("$GLOB") ;;
+        if [[ ! -d "$word" ]]; then WORDS=("$word")
+        elif [[ "$GLOB" == *"{"* ]]; then search "$(/bin/realpath -q "$word")" ""
+        else search "$(/bin/realpath -q "$word")" "$(tr -s ' ,' '\n' <<< "$GLOB")"; fi ;;
     Bash) command_shows "$COMMAND" ;;
     *) exit 0 ;;
 esac
 
+# fits <name> <patterns>
+fits() {
+    local pattern
+    while IFS= read -r pattern; do [[ -n "$pattern" && "$1" == $pattern ]] && return 0; done <<< "$2"
+    return 1
+}
+
+shopt -s nocasematch   # as the disk of a Mac does
 # named: the call says which file. found: a search can come across it.
 how() {
-    local real=$1 name word
+    local real=$1 name word i
     for word in ${WORDS[@]+"${WORDS[@]}"}; do
         [[ "$word" -ef "$real" || "$word" == "$real" ]] && { HOW=named; return 0; }; done
     for name in "${real##*/}" "$2"; do
         name=${name//[\\\"\']/}
         [[ -n "$NAMES" && " $NAMES " == *[^a-z0-9_.-]"$name"[^a-z0-9_.-]* ]] && { HOW=named; return 0; }
-        [[ "$LEFT_OUT" == *[^a-z0-9_.-]"$name "* ]] && return 1
     done
-    for word in ${FOLDERS[@]+"${FOLDERS[@]}"}; do
-        [[ "$real" == "${word%/}"/* ]] || continue
-        HOW=found
-        [[ ${#GLOBS[@]} -gt 0 ]] || return 0
-        for name in "${GLOBS[@]}"; do [[ "$name" == *"{"* || "${real##*/}" == ${name##*/} ]] && return 0; done
+    HOW=found name=${real##*/}
+    for ((i = 0; i < ${#IN_FOLDERS[@]}; i++)); do
+        while IFS= read -r word; do
+            [[ -n "$word" && "$real" == "${word%/}"/* ]] || continue
+            fits "$name" "${WITHOUT[i]}" && continue
+            [[ -z "${ONLY[i]}" ]] || fits "$name" "${ONLY[i]}" || continue
+            return 0
+        done <<< "${IN_FOLDERS[i]}"
     done
     return 1
 }
