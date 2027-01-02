@@ -42,18 +42,55 @@ expect asks "by a link"                          PreToolUse Read "$(path "$WORK/
 expect asks "by another spelling"                PreToolUse Read "$(path "$WORK/a b/sub/../TALK.txt")"
 expect asks "a search in the folder"             PreToolUse Grep '{"pattern":"s","output_mode":"content"}'
 expect asks "a search in the file"               PreToolUse Grep "$(path "$WORK/link.txt" path | /usr/bin/jq '. + {output_mode: "content"}')"
+expect nothing "a search in other files"         PreToolUse Grep '{"pattern":"s","output_mode":"content","glob":"*.swift"}'
+expect nothing "a search that the user allowed"  PostToolUse Grep '{"pattern":"s","output_mode":"content"}'
+expect asks "forgets nothing"                    PreToolUse Read "$(path "$WORK/a b/talk.txt")"
 expect nothing "a search that shows names only"  PreToolUse Grep '{"pattern":"s"}'
-expect asks "a command that reads it"            PreToolUse Bash "$(run "cd sub; cat ../talk.txt")"
-expect nothing "a command that does not"         PreToolUse Bash "$(run "ls -l talk.txt && open talk.txt")"
+# What counts as showing a file, and what does not.
+for command in "cd sub; cat ../talk.txt" "cat TALK.txt" "cat ta'lk'.txt" "head -3 ../link.txt" "cat t*.txt" "cat t*" "sed -n 1,5p talk.txt | wc" \
+    "ls && LC_ALL=C /usr/bin/tail talk.txt" "wc < talk.txt" "iconv -f big5 talk.txt" "git show HEAD:talk.txt" "find . -exec cat talk.txt" \
+    "python3 -c \"import os; print(open('talk.txt').read())\"" $'python3 - <<X\nprint(open("talk.txt").read())\nX' \
+    "grep -rn secret ." "grep -rn secret" "rg secret" "rg secret -g '*.txt'" "grep -r --include='*.txt' s ." "git grep secret" 'x=$(cat talk.txt)'; do
+    expect asks "$command" PreToolUse Bash "$(run "$command")"
+done
+for command in "ls -l talk.txt && open talk.txt" "cat o*.txt" "ls -l talk.txt | head -1" "rm talk.txt; python3 build.py" "cat my-talk.txt" \
+    "git commit -m 'cut talk.txt from the list'" "cat talk.txt.md" "grep -rl secret ." "grep -r --include='*.swift' s ." "rg x -g '!talk.txt' -g '!new.txt'" \
+    "grep -rn x $WORK/home" "node build.js --outdir talk" "mv talk.txt talk.txt"; do
+    expect nothing "$command" PreToolUse Bash "$(run "$command")"
+done
+for call in 'Grep {"pattern":"s","output_mode":"content"}' "Bash $(run "cat talk.txt sub/new.txt" | /usr/bin/jq -c .)"; do
+    both=$(hook PreToolUse "${call%% *}" "${call#* }")
+    if [[ "$both" == *"/talk.txt, "*"/new.txt"* || "$both" == *"/new.txt, "*"/talk.txt"* ]]; then PASSED=$((PASSED + 1)); else
+        FAILED=$((FAILED + 1)); echo "  FAIL — the question names every file: $both"; fi
+done
 expect nothing "another file"                    PreToolUse Read "$(path "$WORK/a b/other.txt")"
 expect nothing "another session"                 PreToolUse Read "$(path "$WORK/a b/talk.txt")" two
 # spectra-scenario: file-delegation / The user allows it / one of two files
 expect nothing "after the user allowed the input" PostToolUse Read "$(path "$WORK/a b/talk.txt")"
 expect nothing "it is not asked again"           PreToolUse Read "$(path "$WORK/a b/talk.txt")"
 expect asks "but for the output"                 PreToolUse Read "$(path "$WORK/a b/sub/new.txt")"
+# Calls at the same time: none of the paths may get lost.
+for i in $(seq 20); do echo x > "$WORK/a b/$i.in"; hook PreToolUse $TOOL "{\"input_path\":\"$i.in\",\"output_path\":\"$i.out\"}" many & done; wait
+for i in $(seq 10); do hook PostToolUse Read "$(path "$WORK/a b/$i.in")" many & done; wait
+left=$(ls "$WORK/data/local-files/many" | wc -l)
+if [ "$left" -eq 30 ]; then PASSED=$((PASSED + 1)); else FAILED=$((FAILED + 1)); echo "  FAIL — $left of 30 paths are left"; fi
+# Names that need care, and the home folder.
+for name in "my talk.txt" "it's.txt" $'two\nlines.txt' "-x.txt" "[a].txt" "café.txt"; do
+    echo x > "$WORK/home/$name"
+    hook PreToolUse $TOOL "$(/usr/bin/jq -n --arg p "~/$name" '{input_path: $p, output_path: "~/r.txt"}')" names
+    expect asks "Read of $name" PreToolUse Read "$(path "$WORK/home/$name")" names
+done
+expect asks "a space in a command"  PreToolUse Bash "$(run 'cat ~/my\ talk.txt')" names
+expect asks "an accent in another form" PreToolUse Bash "$(run "cat ~/$(printf 'cafe\xcc\x81.txt')")" names
+for i in $(seq 100); do cp "$WORK/data/local-files/names"/* "$WORK/data/local-files/many/" 2>/dev/null; cp "$(ls -d "$WORK/data/local-files/many"/* | head -1)" "$WORK/data/local-files/many/copy$i"; done
+SECONDS=0; for i in 1 2 3 4 5; do hook PreToolUse Read "$(path "$WORK/a b/other.txt")" many > /dev/null; done
+if [ "$SECONDS" -le 3 ]; then PASSED=$((PASSED + 1)); else FAILED=$((FAILED + 1)); echo "  FAIL — five calls with 130 paths took $SECONDS seconds"; fi
+mkdir "$WORK/data/local-files/old"; touch -t 202001010000 "$WORK/data/local-files/old"
+hook PreToolUse $TOOL '{"input_path":"talk.txt","output_path":"x"}' new
+if [ ! -e "$WORK/data/local-files/old" ]; then PASSED=$((PASSED + 1)); else FAILED=$((FAILED + 1)); echo "  FAIL — an old session is still there"; fi
 expect nothing "a session name is no path"       PreToolUse $TOOL '{"input_path":"talk.txt","output_path":"x"}' ../../out
 if [ -z "$(find "$WORK/data" -type f -perm +077; find "$WORK/data/local-files" -perm +077)" ] && [ ! -e "$WORK/out" ]; then PASSED=$((PASSED + 1)); else
     FAILED=$((FAILED + 1)); echo "  FAIL — only the user can read the list"; fi
 
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 21 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 69 ]

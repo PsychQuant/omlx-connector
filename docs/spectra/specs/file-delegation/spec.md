@@ -253,7 +253,7 @@ The name of the model in the reply of every tool SHALL be the one that was asked
 ---
 ### Requirement: Claude Code asks before Claude reads a file of a file call
 
-On macOS 15 or later, the plugin SHALL remember the input and the output of each file call for the session. Before `Read`, `Edit`, a `Grep` that shows lines, or a shell command that names one of these files and a program that shows text, Claude Code SHALL ask the user, and the question SHALL name the file. Where nobody can answer, the call SHALL be refused. After the user has allowed it, the plugin SHALL forget that file. Other files and other sessions SHALL NOT be affected.
+On macOS 15 or later, the plugin SHALL remember the input and the output of each file call for the session. Claude Code SHALL ask the user before `Read`, `Edit`, a `Grep` that shows lines, a shell command in which a program that shows text gets one of these files, or one that searches the lines of their folder. The question SHALL name every file that the call can show. Where nobody can answer, the call SHALL be refused. After a call that names a file has read it with the user's consent, the plugin SHALL forget that file. A search SHALL NOT make it forget one. Other files and other sessions SHALL NOT be affected.
 
 #### Scenario: Claude is about to read a file of a local tool
 
@@ -276,6 +276,20 @@ On macOS 15 or later, the plugin SHALL remember the input and the output of each
 - **GIVEN** the user has allowed `talk.txt`
 - **WHEN** Claude reads `talk.txt` and `sub/new.txt`
 - **THEN** the user is asked for `sub/new.txt` only
+
+#### Scenario: A command does not show the file
+
+- **WHEN** a shell command names the file and shows nothing of it, or searches other files only
+- **THEN** the user is not asked
+
+##### Example: commands
+
+| command | asks |
+|---|---|
+| `cat talk.txt` | yes |
+| `grep -rn secret .` | yes |
+| `ls -l talk.txt \| head -1` | no |
+| `grep -r --include='*.swift' s .` | no |
 
 <!-- @trace
 source: idd-49-ask-before-reading
