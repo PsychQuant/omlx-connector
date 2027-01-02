@@ -24,8 +24,27 @@ final class ModelChoiceTests: XCTestCase {
             ([model("A"), model("B")], "A"),
             ([model("GLM-OCR-8bit", loaded: true, type: "vlm"), model("A")], "A"),
             ([model("Old", loaded: true, type: nil)], "Old"),
+            ([model("dots.ocr", loaded: true, type: "vlm"), model("olmOCR-2-7B", loaded: true, type: "vlm"), model("SocraticLM-7B")], "SocraticLM-7B"),
             ([ocr, speech, hidden], nil), ([], nil),
         ] as [([ModelInfo], String?)] {
+            XCTAssertEqual(ModelInfo.choice(from: models)?.id, expected)
+        }
+    }
+
+    func testWhatOmlxSaysAboutAModelIsRead() async throws {
+        let unusable = [
+            #""id":"Hidden","loaded":true,"is_hidden":true"#, #""id":"Draft","loaded":true,"is_helper":true"#,
+            #""id":"Reader","loaded":true,"config_model_type":"glm_ocr""#, #""id":"Gguf","model_format":"gguf""#,
+            #""id":"Plain""#,
+        ]
+        for (more, expected) in [
+            ([], "Plain"), ([#""id":"Pinned","pinned":true"#], "Pinned"), ([#""id":"Favorite","is_favorite":true"#], "Favorite"),
+        ] as [([String], String)] {
+            let rows = (unusable + more).map { "{\($0),\"model_type\":\"llm\"}" }.joined(separator: ",")
+            let server = try FakeHTTPServer { _ in .init(status: 200, body: "{\"models\":[\(rows)]}") }
+            defer { server.stop() }
+            let client = OmlxClient(baseURL: URL(string: "http://127.0.0.1:\(server.port)")!, timeout: 5)
+            let models = try await client.listModels()
             XCTAssertEqual(ModelInfo.choice(from: models)?.id, expected)
         }
     }

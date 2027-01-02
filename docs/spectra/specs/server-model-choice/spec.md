@@ -8,7 +8,7 @@ Which model a tool uses when neither the call nor `OMLX_MODEL` names one.
 
 ### Requirement: The server chooses a model for text
 
-When the call and `OMLX_MODEL` name no model, the server SHALL choose one from the list of oMLX that is for text. A model SHALL NOT count as one for text when oMLX hides it, when its type is neither `llm` nor `vlm` nor missing, or when its name or the type in its files contains `ocr`. Among the others a loaded and marked one comes first, then a loaded one, then a marked one, then the first in the list. A marked one is a favorite or pinned in oMLX. The server SHALL keep the choice until it ends.
+When the call and `OMLX_MODEL` name no model, the server SHALL choose one from the list of oMLX that is for text. A model SHALL NOT count as one for text when oMLX hides it or calls it a helper, when it is a GGUF file that is not loaded, when its type is neither `llm` nor `vlm` nor missing, or when its name or the type in its files has a word that ends in `ocr`. Among the others a loaded and marked one comes first, then a loaded one, then a marked one, then the first in the list. A marked one is a favorite or pinned in oMLX. The server SHALL keep the choice until it ends.
 
 #### Scenario: Nobody names a model
 
@@ -40,12 +40,7 @@ When the call and `OMLX_MODEL` name no model, the server SHALL choose one from t
 source: idd-50-tool-behaviour
 updated: 2027-01-02
 code:
-  - .spectra.yaml
-  - mine/specs/answer-to-category/spec.md
-  - mine/specs/file-delegation/spec.md
-  - mine/specs/server-model-choice/spec.md
-  - mine/tasks.md
-  - mine/proposal.md
-  - mine/specs/server-command-line/spec.md
-  - mine/specs/server-credential/spec.md
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+tests:
+  - Tests/OmlxConnectorMCPTests/ModelChoiceTests.swift
 -->

@@ -4,14 +4,14 @@ How `local_classify` reads the reply of the model as one of the categories.
 
 ### Limits
 
-- The server looks for words that deny something. It does not understand the sentence. So a reply such as `I cannot rule out spam` has no category either.
+- The server looks for words that deny something directly next to the category. It does not understand the sentence. So `Spam ist das nicht` and `這封信與垃圾郵件無關` still name their category.
 - In a language without spaces, a category of one character is also found inside other words, as `是` in `總是`. The description of the tool says to use longer ones.
 
 ## ADDED Requirements
 
 ### Requirement: A denied category is no answer
 
-When the reply is not just a category, and the one category that it names stands in a clause that denies it, the server SHALL answer with no category and `matched: false`. A clause denies a category when a word such as `not`, `no`, `isn't`, `nicht`, `不` or `沒` comes before it, or, in Japanese and Korean, when a denial such as `ではない` or `이 아닙니다` follows it. A denial in another clause, or one that is part of the category, SHALL NOT count.
+When the reply is not just a category, and it denies the one category that it names each time it names it, the server SHALL answer with no category and `matched: false`. A category is denied when a word such as `not`, `no`, `isn't`, `nicht`, `不是` or `沒有` stands directly before it, with nothing but words such as `a`, `the` or `think that this is` between them, or when a denial such as `is not`, `: no`, `ではない` or `이 아닙니다` directly follows it. A denial of something else, or one that is part of the category, SHALL NOT count.
 
 #### Scenario: The model denies a category
 
@@ -27,3 +27,16 @@ When the reply is not just a category, and the one category that it names stands
 | `これはスパムではない` | `スパム`, `普通` | none |
 | `No, this is a question` | `question`, `praise` | `question` |
 | `Category: not spam` | `spam`, `not spam` | `not spam` |
+
+#### Scenario: The denial is about something else
+
+- **WHEN** the reply names one category, and denies something that is not the category
+- **THEN** the category is the answer
+
+##### Example: replies that deny something else
+
+| reply | category |
+|---|---|
+| `There is no doubt this is spam.` | `spam` |
+| `The app doesn't start → bug` | `bug` |
+| `差不多是垃圾郵件` | `垃圾郵件` |

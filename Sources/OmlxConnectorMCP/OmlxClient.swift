@@ -367,12 +367,20 @@ struct ModelInfo: Sendable {
     /// The user marked it in oMLX, as a favorite or to stay loaded.
     var isMarked = false
     var isHidden = false
+    /// It only speeds up another model, and answers nothing useful itself.
+    var isHelper = false
+    /// oMLX lists GGUF files although it can only run them with another program.
+    var isGGUF = false
 
     /// Whether a text can be given to it without being asked to. `type` tells speech models
     /// apart, but an OCR model is a `vlm`, as is a general model that also reads images (#50).
     var isForText: Bool {
-        !isHidden && ["llm", "vlm", nil].contains(type)
-            && !(configType ?? "").lowercased().contains("ocr") && !id.lowercased().contains("ocr")
+        // `olmOCR-2` and `dots.ocr`, but not `SocraticLM`.
+        func saysOCR(_ name: String) -> Bool {
+            name.range(of: "ocr(?![a-z])", options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        return !isHidden && !isHelper && (loaded || !isGGUF) && ["llm", "vlm", nil].contains(type)
+            && !saysOCR(configType ?? "") && !saysOCR(id)
     }
 
     /// The model for a call that names none: one that the user marked, and above all one that is
@@ -464,7 +472,9 @@ actor OmlxClient: OmlxClienting {
                 type: row["model_type"] as? String,
                 configType: row["config_model_type"] as? String,
                 isMarked: row["is_favorite"] as? Bool == true || row["pinned"] as? Bool == true,
-                isHidden: row["is_hidden"] as? Bool == true
+                isHidden: row["is_hidden"] as? Bool == true,
+                isHelper: row["is_helper"] as? Bool == true,
+                isGGUF: row["model_format"] as? String == "gguf"
             )
         }
     }

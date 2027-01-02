@@ -118,12 +118,15 @@ enum TextFile {
         try Task.checkCancellation()
         let descriptor = try create(path)
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var created = stat()
-        fstat(descriptor, &created)
+        // Which file is ours. On exFAT and FAT the number changes whenever an empty file gets
+        // contents or the other way round, so it is read again before each use.
+        var ours = stat()
+        func readNumber() { if fstat(descriptor, &ours) != 0 { ours = stat() } }
         var isOpen = true
         do {
             try handle.write(contentsOf: Data(text.utf8))
             try Task.checkCancellation()
+            readNumber()
             isOpen = false  // After a failed close too: another file can have its number already.
             try close(handle)
             try Task.checkCancellation()
@@ -131,14 +134,17 @@ enum TextFile {
             // This call created it, and half a result looks like a whole one. A folder can
             // allow a new file and refuse to delete it: then the file is emptied.
             let isEmpty = isOpen && ftruncate(descriptor, 0) == 0
-            if isOpen { try? handle.close() }
+            if isOpen { readNumber() }
+            defer { if isOpen { try? handle.close() } }
             var now = stat()
+            let isThere = lstat(path, &now) == 0
+            let reason = errno
             let rest: String
-            if lstat(path, &now) != 0, errno == ENOENT {
+            if !isThere, reason == ENOENT {
                 rest = "is gone"
-            } else if now.st_dev != created.st_dev || now.st_ino != created.st_ino {
+            } else if isThere, ours.st_ino != 0, now.st_dev != ours.st_dev || now.st_ino != ours.st_ino {
                 rest = "another file is there now"  // Not ours to remove.
-            } else if unlink(path) == 0 {
+            } else if isThere, ours.st_ino != 0, unlink(path) == 0 {
                 rest = "was removed"
             } else {
                 rest = isEmpty ? "is empty now" : "could not be removed: it can hold a part of the result"

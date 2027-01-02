@@ -465,45 +465,54 @@ final class OmlxConnectorServer {
             inner != outer && outer.lowerBound <= inner.lowerBound && inner.upperBound <= outer.upperBound
         }
         let wholeWords = found.flatMap(\.places).filter(\.isWholeWord).map(\.range)
-        let named = found.filter { candidate in
-            candidate.places.contains { place in
+        let mentions = found.flatMap { candidate in
+            candidate.places.filter { place in
                 !wholeWords.contains { isInside(place.range, $0) }
                     && (place.isWholeWord || wholeWords.contains { isInside($0, place.range) })
-            }
-        }.map(\.label)
+            }.map { (label: candidate.label, range: $0.range) }
+        }
+        let named = mentions.map(\.label)
         if Set(named.map { $0.lowercased() }).count == 1 {
-            let denied = found.contains { candidate in
-                named.contains(candidate.label) && candidate.places.contains { isDenied($0.range, in: raw) }
-            }
-            if denied { return nil }
+            // One mention that is not denied is the answer: "Spam. Not just any spam, though."
+            if mentions.allSatisfy({ isDenied($0.range, in: raw) }) { return nil }
             return named.first { raw.contains($0) } ?? named[0]  // the same label in two spellings
         }
         return nil
     }
 
-    /// Whether the clause says that the label does not apply. This looks for a word, and does not
-    /// understand the sentence: "I cannot rule out spam" counts too. The reply then has no
-    /// category, which the caller can see. A wrong category it could not (#55, #56).
+    /// Whether the words next to the label say that it does not apply (#55, #56). Only what stands
+    /// directly before or after it counts, with a few words that carry no meaning in between. In
+    /// "It doesn't start, so bug" the denial is about something else, and that is more common.
     private static func isDenied(_ label: Range<String.Index>, in text: String) -> Bool {
-        let ends = CharacterSet.newlines.union(CharacterSet(charactersIn: ".。!！?？,，、:：;；—–…()（）\"“”「」『』"))
-        func isEnd(_ character: Character) -> Bool { character.unicodeScalars.allSatisfy(ends.contains) }
-        // What encloses or decorates the label itself ends no clause: not "bug".
-        let quotes = CharacterSet(charactersIn: "\"“”「」『』()（）*`_' ")
-        var start = label.lowerBound
-        while start > text.startIndex,
-            text[text.index(before: start)].unicodeScalars.allSatisfy(quotes.contains) { start = text.index(before: start) }
-        var end = label.upperBound
-        while end < text.endIndex, text[end].unicodeScalars.allSatisfy(quotes.contains) { end = text.index(after: end) }
-        let before = text[..<start].split(omittingEmptySubsequences: false, whereSeparator: isEnd).last ?? ""
-        let after = text[end...].split(omittingEmptySubsequences: false, whereSeparator: isEnd).first ?? ""
         func has(_ pattern: String, _ part: Substring) -> Bool {
             part.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
         }
-        return has(#"\b(not|no|non|never|neither|nor|without|cannot|\w+n['’]t|nicht|kein\w*|ne|pas|nunca|não|nem)\b"#, before)
-            || has("不(?![過过僅仅只])|非(?!常)|[沒没未]|[無无](?!疑)|否定", before)
-            // In Japanese and Korean the denial follows.
-            || has("^(では|じゃ|で)(ない|なく|ありません|無い)|^(이|가|은|는)? ?(아니|아닙|아닌)", after)
+        return denialsBefore.contains { has($0, text[..<label.lowerBound]) }
+            || denialsAfter.contains { has($0, text[label.upperBound...]) }
     }
+
+    /// What can enclose the label: not "bug", 不是「錯誤」.
+    private static let quotes = #"[\s"“”„«»'‘’`*_(（「『【]*"#
+
+    private static let denialsBefore = [
+        #"(?<![\p{L}\p{M}-])(?:not|no|never|neither|nor|hardly|without|cannot|\p{L}+n['’]t"#
+            + "|nicht|kein(?:e|en|em|er|es)?|weder|niemals|ohne|pas|aucune?|jamais|ni|sans"
+            + "|no|ningún|ninguna?|nunca|tampoco|sin|não|nem|nenhuma?)"
+            + #"(?:\s+(?:a|an|the|any|really|exactly|to|be|as|in|of|about|this|that|it|is|are|was|think|believe"#
+            + "|say|call|consider|belong|fit|look|seem|like|kind|type|category|class|label"
+            + "|ein|eine|einen|um|zu|un|une|du|de|des|la|le|les|es|una|el|é|um|uma|o))*" + quotes + "$",
+        "(?:不是|不算|不像|不太像|不屬於|不属于|並非|并非|絕非|绝非|沒有|没有|[不非沒没未無无])"
+            + "(?:一?[封個个則则篇種种件]|任何|真的|所謂的|所谓的)?" + quotes + "$",
+    ]
+
+    private static let denialsAfter = [
+        #"^["”’`*_)）」』】]*\s*[:：=]\s*(?:no|not|false|nein|non|否|不是|いいえ|아니요|아니오)\s*(?:$|[.。,，;；!！\n])"#,
+        #"^["”’`*_)）」』】]*\s+(?:(?:is|are|was|ist|est|es|é)\s+(?:not|nicht|pas|no|não)|(?:is|are|was)n['’]t)\b(?!\s+(?:only|just|merely|nur))"#,
+        // In Japanese and Korean the denial follows.
+        #"^["”’`*_)）」』】]*(?:メール|カテゴリー?|分類)?(?:では|じゃ|で|には|に)?"#
+            + "(?:ない|なく|なかった|ありません|ございません|無い|該当しな|該当しません|当たらな|当たりません|属しな|属しません)",
+        #"^["”’`*_)）」』】]*\s*(?:메일|분류|카테고리)?(?:이|가|은|는|에|에는)?\s*(?:아니|아닙|아닌|아님|(?:해당|속)(?:하|되)지 않)"#,
+    ]
 
     private static func places(of label: String, in text: String) -> [(range: Range<String.Index>, isWholeWord: Bool)] {
         func joinsWords(_ character: Character?) -> Bool {

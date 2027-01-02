@@ -346,12 +346,8 @@ The server SHALL read the key from `OMLX_TOKEN` when it starts. When that is not
 source: idd-50-tool-behaviour
 updated: 2027-01-02
 code:
-  - .spectra.yaml
-  - mine/specs/answer-to-category/spec.md
-  - mine/specs/file-delegation/spec.md
-  - mine/specs/server-model-choice/spec.md
-  - mine/tasks.md
-  - mine/proposal.md
-  - mine/specs/server-command-line/spec.md
-  - mine/specs/server-credential/spec.md
+  - mcpb/manifest.json
+  - Sources/OmlxConnectorMCP/OmlxClient.swift
+tests:
+  - Tests/OmlxConnectorMCPTests/AuthTokenTests.swift
 -->
