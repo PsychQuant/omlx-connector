@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "OmlxConnectorMCP",
     platforms: [
-        .macOS(.v14)
+        .macOS("15.0")
     ],
     products: [
         .executable(name: "OmlxConnectorMCP", targets: ["OmlxConnectorMCP"]),
@@ -13,7 +13,7 @@ let package = Package(
         .executable(name: "omlx-claude", targets: ["OmlxClaude"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", .upToNextMinor(from: "0.12.0"))
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0")
     ],
     targets: [
         // Deliberately small. Only what more than one executable needs lives here —

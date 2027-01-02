@@ -1,6 +1,5 @@
-# Builds the binary as a release does and starts it on macOS 15, the oldest macOS on Apple
-# silicon that GitHub offers. The package says it supports macOS 14, but a Mac that builds a
-# release is newer and does not notice a library that an older macOS lacks (#41).
+# Builds the binary as a release does and starts it on macOS 15, the oldest macOS that the
+# package supports, as oMLX does. A Mac that builds a release is newer and does not notice a library that an older macOS lacks (#41).
 name: older macOS
 on:
   push:

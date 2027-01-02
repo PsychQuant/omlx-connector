@@ -3,6 +3,18 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
+## Unreleased
+
+### Changed
+
+- The MCP server and `omlx-claude` need macOS 15, as oMLX itself does. Until now it was macOS 14.
+  (#46)
+
+### Fixed
+
+- The MCP server uses no CPU while it waits. Before, each copy looked for input every 10
+  milliseconds, and every open Claude Code session has one. It now uses swift-sdk 1.0.0. (#46)
+
 ## 0.4.2 (2027-01-02)
 
 ### Added

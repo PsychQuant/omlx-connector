@@ -14,7 +14,7 @@ DIST_DIR="dist"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # swift-nio and swift-collections use one symbol of libswiftCompatibilitySpan, a library that
-# macOS 14 and 15 do not have. Linked as required, as Swift 6.4 does by itself, the server
+# macOS 15 does not have. Linked as required, as Swift 6.4 does by itself, the server
 # does not start there. None of the code that uses the symbol is called by this server, so
 # the library can be optional.
 # `-weak-l` is not enough: it makes the symbol optional and leaves the library required.
