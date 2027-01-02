@@ -273,3 +273,62 @@ final class OmlxServerFileTests: XCTestCase {
                        "/Users/u/.omlx/settings.json")
     }
 }
+
+/// A refused address can hold a password, and a message reaches scrollback and bug reports (#75).
+final class RefusedAddressMessageTests: XCTestCase {
+
+    private func message(
+        _ arguments: [String] = [], _ environment: [String: String] = [:],
+        file: ProbeTarget.OmlxServerFile = .absent, line: UInt = #line
+    ) -> String {
+        switch ProbeTarget.resolveChecked(
+            arguments: arguments, environment: environment, serverFile: { file })
+        {
+        case .success(let url):
+            XCTFail("expected a refusal, got \(url)", line: line)
+            return ""
+        case .failure(let error):
+            return error.errorDescription ?? ""
+        }
+    }
+
+    func testAPasswordInARefusedAddressIsNotRepeated() {
+        let addresses = [
+            "http://u:hunter2@127.0.0.1:8000", "https://u:hunter2@gpu.lan", "u:hunter2@gpu.lan:8000",
+            "hunter2@gpu.lan", "http://127.0.0.1:8000/?token=hunter2", "http://127.0.0.1:8000/#hunter2",
+            "http://127.0.0.1:8000/hunter2", "u:hunter2,x@gpu.lan",
+        ]
+        for address in addresses {
+            for remote in [[:], ["OMLX_ALLOW_REMOTE": "1"]] {
+                let messages = [
+                    ("OMLX_URL", message([], remote.merging(["OMLX_URL": address]) { $1 })),
+                    ("OMLX_PORT", message([], remote.merging(["OMLX_PORT": address]) { $1 })),
+                    ("--port", message(["--port", address], remote)),
+                    ("host", message([], remote.merging(["OMLX_HOST": address]) { $1 })),
+                    ("host", message(["--host", address], remote)),
+                    ("host", message([], remote, file: .values(host: address, port: 8000, tls: false))),
+                ]
+                for (name, text) in messages {
+                    XCTAssertFalse(text.contains("hunter2"), "\(address): \(text)")
+                    XCTAssertTrue(text.contains(name), "\(address) does not name \(name): \(text)")
+                    XCTAssertFalse(text.contains("OMLX_ALLOW_REMOTE"), "\(address): \(text)")
+                }
+            }
+        }
+    }
+
+    func testAnOrdinaryMistakeIsStillShown() {
+        XCTAssertTrue(message(["--host", "evil.com:9999"]).contains("evil.com:9999"))
+        XCTAssertTrue(message(["--host", "gpu.lan"]).contains("gpu.lan"))
+        XCTAssertTrue(message(["--port", "80800"]).contains("80800"))
+        XCTAssertTrue(message([], ["OMLX_PORT": "8_100"]).contains("8_100"))
+    }
+
+    func testTheMessageSaysWhatTheURLCarries() {
+        XCTAssertTrue(message([], ["OMLX_URL": "http://u:p@127.0.0.1"]).contains("a user name or password"))
+        XCTAssertTrue(message([], ["OMLX_URL": "http://127.0.0.1/v1"]).contains("a path"))
+        XCTAssertTrue(message([], ["OMLX_URL": "http://127.0.0.1?x=1"]).contains("a query"))
+        XCTAssertTrue(message([], ["OMLX_URL": "http://127.0.0.1#x"]).contains("a fragment"))
+        XCTAssertTrue(message([], ["OMLX_URL": "https://127.0.0.1"]).contains("plain http"))
+    }
+}

@@ -13,6 +13,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 ### Fixed
 
 - A call with file paths that is cancelled before its file is complete leaves no file. (#48)
+- `omlx-claude` no longer repeats an address that it refuses when the address can hold a password.
+  For `password@host` it also no longer advises `OMLX_ALLOW_REMOTE=1`. (#75)
 
 ## 0.4.1 (2027-01-01)
 

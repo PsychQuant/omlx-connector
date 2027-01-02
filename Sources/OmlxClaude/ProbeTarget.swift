@@ -94,7 +94,7 @@ enum ProbeTarget {
         var port: Int?
         if let flagPort = nonEmpty(value(of: "--port", in: arguments)) {
             guard let parsed = Int(flagPort), (1...65535).contains(parsed) else {
-                return .failure(.unusableAddress(detail: "--port must be 1-65535, got \(flagPort)"))
+                return .failure(.unusableAddress(detail: "--port must be 1-65535, got \(shown(flagPort))"))
             }
             port = parsed
         }
@@ -118,7 +118,7 @@ enum ProbeTarget {
                 let parsed = Int(trimmed), (1...65535).contains(parsed)
             else {
                 return .failure(.unusableAddress(detail: """
-                    OMLX_PORT must be a plain port number 1-65535, got \(raw)
+                    OMLX_PORT must be a plain port number 1-65535, got \(shown(raw))
                     """))
             }
             port = parsed
@@ -153,6 +153,14 @@ enum ProbeTarget {
         components.scheme = "http"
         components.port = port ?? defaultPort
         let rawHost = tls ? defaultHost : connectHost(host ?? defaultHost)
+        // Before the loopback check: that one names the host, and would advise the opt-in for it.
+        // The whole value, not the first entry of the list: a password can have a comma in it.
+        if !tls, let host, canHoldPassword(host) {
+            return .failure(.unusableAddress(detail: """
+                The host (from --host, OMLX_HOST or oMLX's settings.json) is not a host name or an \
+                IP address: \(shown(host))
+                """))
+        }
 
         // Bracket IPv6 literals, and *only* those. Round 1 bracketed anything containing
         // a colon, which turned `--host evil.com:9999` into a usable-looking
@@ -191,6 +199,18 @@ enum ProbeTarget {
         return .success(url)
     }
 
+    /// Whether a value that should be a host or a port has the characters of a longer address.
+    /// Then it may hold a password or a token, and where is not known, since it did not parse.
+    static func canHoldPassword(_ value: String) -> Bool {
+        value.contains { "@/?#".contains($0) }
+    }
+
+    /// A refused value as a message may repeat it (#75).
+    static func shown(_ value: String) -> String {
+        canHoldPassword(value)
+            ? "a value that is not shown, because it can hold a password" : "'\(value)'"
+    }
+
     /// An empty value is no value: oMLX's `args.host or settings.server.host` skips it.
     static func nonEmpty(_ value: String?) -> String? {
         guard let value, !value.isEmpty else { return nil }
@@ -220,20 +240,25 @@ enum ProbeTarget {
         else {
             // Silently falling back to the default would point us at a different server than
             // the operator asked for, which is the failure class this type exists to prevent.
-            return .failure(.unusableAddress(detail: "OMLX_URL is not a usable base URL: \(raw)"))
+            return .failure(.unusableAddress(detail: "OMLX_URL must be http://host:port, got \(shown(raw))"))
         }
         guard scheme == "http" else {
             return .failure(.unusableAddress(detail: """
                 OMLX_URL must be http://host:port — omlx launch connects over plain http and \
-                cannot be told otherwise, got \(raw)
+                cannot be told otherwise, got \(scheme)
                 """))
         }
-        guard parsed.user == nil, parsed.password == nil, parsed.query == nil, parsed.fragment == nil,
-            parsed.path.isEmpty || parsed.path == "/"
-        else {
+        // Named, not repeated: each of these can hold a password or a token.
+        let extras = [
+            parsed.user != nil || parsed.password != nil ? "a user name or password" : nil,
+            parsed.path.isEmpty || parsed.path == "/" ? nil : "a path",
+            parsed.query != nil ? "a query" : nil,
+            parsed.fragment != nil ? "a fragment" : nil,
+        ].compactMap { $0 }
+        guard extras.isEmpty else {
             return .failure(.unusableAddress(detail: """
                 OMLX_URL must be http://host:port — omlx launch takes only a host and a port, and \
-                this carries more: \(raw)
+                this carries more: \(extras.joined(separator: ", "))
                 """))
         }
         guard LoopbackPolicy.classify(host) != .nonCanonical else { return .failure(.ambiguousAddress(host: host)) }
