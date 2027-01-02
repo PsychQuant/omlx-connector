@@ -312,7 +312,12 @@ final class FileDelegationTests: XCTestCase {
             client: RecordingClient())
         XCTAssertFalse(reply.failed, reply.text)
         let empty = path("empty.txt")
-        close(try TextFile.create(empty))  // Before anything is written, too.
+        // Before anything is written, too, and in the moment in which it is created.
+        close(try TextFile.create(empty) { name, options, access in
+            let descriptor = openx_np(name, options, access)
+            XCTAssertNil(acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED), "it had the list of its folder")
+            return descriptor
+        })
         for file in [output, empty] {
             let listing = try run("/bin/ls", ["-le", file])
             XCTAssertTrue(listing.hasPrefix("-rw-------"), listing)
@@ -469,6 +474,47 @@ final class FileDelegationTests: XCTestCase {
             XCTAssertTrue(describeForDisplay($0).contains("is empty now"), describeForDisplay($0))
         }
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: output)).count, 0)
+    }
+
+    // spectra-scenario: file-delegation / The output path cannot be used / closing fails
+    func testWhatIsSaidAfterAFailedClose() throws {
+        struct Failed: Error {}
+        /// Closes, as the system can do although it reports an error, and then fails.
+        func closeAndFail(_ handle: FileHandle) throws { try handle.close(); throw Failed() }
+
+        let output = path("closed.txt")
+        XCTAssertThrowsError(try TextFile.write("secret", to: output, close: closeAndFail)) {
+            XCTAssertTrue(describeForDisplay($0).contains("was removed"), describeForDisplay($0))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output))
+
+        // A file that got the number of the closed one is left alone, and so is one at the same path.
+        let other = path("other.txt")
+        var reused: Int32 = -1
+        XCTAssertThrowsError(try TextFile.write("secret", to: output) { handle in
+            let number = handle.fileDescriptor
+            try handle.close()
+            XCTAssertEqual(rename(output, path("moved.txt")), 0)
+            try Data("theirs".utf8).write(to: URL(fileURLWithPath: output))
+            try Data("keep".utf8).write(to: URL(fileURLWithPath: other))
+            reused = open(other, O_RDWR)
+            if reused != number { XCTAssertEqual(dup2(reused, number), number); close(reused); reused = number }
+            throw Failed()
+        }) { XCTAssertTrue(describeForDisplay($0).contains("another file is there now"), describeForDisplay($0)) }
+        close(reused)
+        XCTAssertEqual(try String(contentsOfFile: other, encoding: .utf8), "keep")
+        XCTAssertEqual(try String(contentsOfFile: output, encoding: .utf8), "theirs")
+    }
+
+    // spectra-scenario: file-delegation / The output path cannot be used / a call that is cancelled at the end
+    func testACallThatIsCancelledAtTheEndLeavesNoFile() async throws {
+        let output = path("late.txt")
+        let call = Task {
+            try TextFile.write("text", to: output) { try $0.close(); withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let result = await call.result
+        guard case .failure(let error) = result, error is CancellationError else { return XCTFail("\(result)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output))
     }
 
     // spectra-scenario: file-delegation / A request takes too long / the time limit

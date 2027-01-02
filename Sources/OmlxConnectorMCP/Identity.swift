@@ -33,6 +33,11 @@ enum MCPIdentity {
         USAGE
           \(name)                 Run as an MCP server over stdio (default)
           \(name) --ping          Check that the oMLX server is reachable, then exit
+          \(name) --call <tool> [<json>|-]
+                                  Run one tool with these arguments, or with those from
+                                  the input, print its reply, then exit. Other users of
+                                  this machine can see a command line, and the shell keeps
+                                  it: give a confidential text with - or as input_path.
           \(name) --version, -v   Print version
           \(name) --help, -h      Print this message
 
@@ -51,8 +56,10 @@ enum MCPIdentity {
                             the address in OMLX_BASE_URL, and to another machine only
                             over https or through an SSH forward. With a key and an
                             http address on another machine, nothing is sent.
-          OMLX_MODEL        Default model id. If unset, the server picks the first
-                            model reported by /v1/models at call time.
+          OMLX_MODEL        Default model id. If unset, the server picks a model for
+                            text: one that is loaded, and among those one that you
+                            marked in oMLX as a favorite or pinned. It never picks one
+                            for OCR or speech, or one that is hidden in oMLX.
           OMLX_TIMEOUT      Per-request timeout in seconds (default: \(Int(OmlxConfig.defaultTimeout))).
                             Cold-starting a large model can take 30s or more.
         """

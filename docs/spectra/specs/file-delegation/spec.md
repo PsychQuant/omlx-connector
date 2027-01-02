@@ -60,7 +60,7 @@ The output file SHALL hold the result of the model, with a line break at the end
 ---
 ### Requirement: The reply to a file call holds no content
 
-The reply to a file call SHALL hold only: the name of the task, the two paths, the number of characters of the input, whether the result was cut off at the token limit, the model, the time, a fixed note, and for `local_classify` whether the answer was one of the categories. It SHALL NOT hold the size of the output: the caller wrote the question, and could tell `yes` from `no` by the size. When the result was cut off, the note SHALL say that the end is missing. An error of a file call SHALL NOT hold text of the input file or text that oMLX sent. When oMLX answers with an error, the message SHALL name the status, or, for a missing or refused API key and for a refused redirect, say what to do. It SHALL NOT tell the caller to read the log of oMLX.
+The reply to a file call SHALL hold only: the name of the task, the two paths, the number of characters of the input, whether the result was cut off at the token limit, the model, the time, a fixed note, and for `local_classify` whether the answer was one of the categories. The output file of `local_classify` SHALL be JSON with `task`, `category`, `matched`, `raw_response`, `model` and `elapsed_seconds`; that of every other tool SHALL be the plain result. The reply SHALL NOT hold the size of the output: the caller wrote the question, and could tell `yes` from `no` by the size. When the result was cut off, the note SHALL say that the end is missing. An error of a file call SHALL NOT hold text of the input file or text that oMLX sent. When oMLX answers with an error, the message SHALL name the status, or, for a missing or refused API key and for a refused redirect, say what to do. It SHALL NOT tell the caller to read the log of oMLX.
 
 This protects against seeing the content by accident. It does not stop a caller that goes looking: the file system shows the size of a file, and `cut_off`, the time and `matched` say a little too.
 
@@ -98,6 +98,16 @@ This protects against seeing the content by accident. It does not stop a caller 
 - **WHEN** `local_summarize` is called with `text`
 - **THEN** the error contains `cannot parse`
 
+
+<!-- @trace
+source: idd-50-tool-behaviour
+updated: 2027-01-02
+code:
+  - Sources/OmlxConnectorMCP/TextFile.swift
+tests:
+  - Tests/OmlxConnectorMCPTests/FileDelegationTests.swift
+-->
+
 ---
 ### Requirement: Only readable text files are accepted
 
@@ -123,7 +133,7 @@ The input SHALL be a regular file of at most 10 MB with UTF-8 text in it, and no
 ---
 ### Requirement: The output file is new and private
 
-The server SHALL create the output file itself, with read and write access for the user only, from the moment it is created, also when the folder has an access list that new files take over. A disk without access lists, such as exFAT, SHALL be accepted; such a disk does not keep other users out. It SHALL NOT replace or change anything that exists at that path, also not a symbolic link. Before the model is asked, it SHALL refuse a path that exists or that cannot be the name of a file, a folder that does not exist, a folder that the user cannot write in, a hidden file, a hidden folder, and `~/Library` except `CloudStorage` and `Mobile Documents`, by whatever path the folder is named. Programs take their settings, and the system what to start, from such places. When the result cannot be written completely, the file SHALL be removed and the call SHALL fail. When the caller cancels the call before the file is complete, there SHALL be no output file. When the folder refuses to delete it, the file SHALL be emptied, and the error SHALL say that it is still there.
+The server SHALL create the output file itself, with read and write access for the user only, from the moment it is created, also when the folder has an access list that new files take over. A disk without access lists, such as exFAT, SHALL be accepted; such a disk does not keep other users out. It SHALL NOT replace or change anything that exists at that path, also not a symbolic link. Before the model is asked, it SHALL refuse a path that exists or that cannot be the name of a file, a folder that does not exist, a folder that the user cannot write in, a hidden file, a hidden folder, and `~/Library` except `CloudStorage` and `Mobile Documents`, by whatever path the folder is named. Programs take their settings, and the system what to start, from such places. When the result cannot be written completely, the file SHALL be removed and the call SHALL fail. When the caller cancels the call before the file is complete and closed, there SHALL be no output file. When the folder refuses to delete it, the file SHALL be emptied, and the error SHALL say that it is still there, and that it is empty only when it was emptied. When another file is at that path by then, it SHALL stay, and the error SHALL say so. After the file was closed, also when that reported an error, its descriptor SHALL NOT be used.
 
 #### Scenario: The output path cannot be used
 
@@ -161,6 +171,18 @@ The server SHALL create the output file itself, with read and write access for t
 - **WHEN** a result of 100,000 characters is written
 - **THEN** the call fails with `is empty now`, and the output file has no content
 
+##### Example: closing fails
+
+- **GIVEN** a system that closes the file and reports an error
+- **WHEN** the result is written
+- **THEN** the call fails with `was removed`; when another program has put a file at that path in between, the call fails with `another file is there now` and that file is unchanged
+
+##### Example: a call that is cancelled at the end
+
+- **GIVEN** a call that is cancelled while its file is closed
+- **WHEN** the file is written
+- **THEN** the call ends as cancelled, and there is no output file
+
 #### Scenario: The output file is created
 
 - **WHEN** a file call succeeds
@@ -194,6 +216,16 @@ The server SHALL create the output file itself, with read and write access for t
 - **GIVEN** a call that is cancelled when its file is about to be created
 - **WHEN** the file is written
 - **THEN** the call ends as cancelled, and there is no output file
+
+
+<!-- @trace
+source: idd-50-tool-behaviour
+updated: 2027-01-02
+code:
+  - Sources/OmlxConnectorMCP/TextFile.swift
+tests:
+  - Tests/OmlxConnectorMCPTests/FileDelegationTests.swift
+-->
 
 ---
 ### Requirement: Descriptions say what each form protects

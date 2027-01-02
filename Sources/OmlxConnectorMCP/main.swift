@@ -1,14 +1,18 @@
 import Foundation
+import MCP
 import OmlxConnectorCore
 
 let arguments = CommandLine.arguments
 
-if arguments.contains("--version") || arguments.contains("-v") {
+/// The options of this program. What follows `--call` belongs to the tool.
+let options = arguments.prefix { $0 != "--call" }
+
+if options.contains("--version") || options.contains("-v") {
     print(MCPIdentity.versionString)
     exit(0)
 }
 
-if arguments.contains("--help") || arguments.contains("-h") {
+if options.contains("--help") || options.contains("-h") {
     print(MCPIdentity.helpMessage)
     exit(0)
 }
@@ -33,7 +37,7 @@ let client = OmlxClient(
     baseURL: baseURL, timeout: OmlxConfig.resolveTimeout(), authToken: serverKey?.value,
     keySource: serverKey?.source ?? .variable)
 
-if arguments.contains("--ping") {
+if options.contains("--ping") {
     do {
         let models = try await client.listModels()
         let loaded = models.filter(\.loaded).map(\.id)
@@ -53,6 +57,28 @@ if arguments.contains("--ping") {
             Data("\(MCPIdentity.name): \(describeForDisplay(error))\n".utf8))
         exit(1)
     }
+}
+
+// One tool call without a client, for a check by hand (#19). It goes through the same code as a
+// call over MCP, and prints the same JSON.
+if let flag = arguments.firstIndex(of: "--call") {
+    func stop(_ message: String, _ status: Int32) -> Never {
+        FileHandle.standardError.write(Data("\(MCPIdentity.name): \(message)\n".utf8))
+        exit(status)
+    }
+    let rest = arguments[(flag + 1)...]
+    guard let tool = rest.first, rest.count <= 2 else {
+        stop("--call takes the name of a tool and, if it has any, its arguments as one JSON object, or - to read them from the input", 2)
+    }
+    let json = rest.count < 2 ? Data("{}".utf8)
+        : rest.last == "-" ? FileHandle.standardInput.readDataToEndOfFile() : Data((rest.last ?? "").utf8)
+    guard let values = try? JSONDecoder().decode([String: Value].self, from: json) else {
+        stop("the arguments of --call are not a JSON object", 2)
+    }
+    do {
+        print(try await OmlxConnectorServer(client: client).executeToolCall(name: tool, arguments: values))
+        exit(0)
+    } catch { stop(describeForDisplay(error), 1) }
 }
 
 // Banner goes to stderr so it cannot corrupt the stdio JSON-RPC stream.

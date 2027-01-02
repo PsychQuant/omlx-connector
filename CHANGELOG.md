@@ -5,6 +5,13 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
 
 ## Unreleased
 
+### Added
+
+- `OmlxConnectorMCP --call <tool> <json>` runs one tool and prints its reply, for a check by hand.
+  (#19)
+- The bundle for Claude Desktop has a field for the API key of oMLX. It is needed for an oMLX on
+  another Mac; for the one on this Mac it can stay empty. (#22)
+
 ### Changed
 
 - The MCP server and `omlx-claude` need macOS 15, as oMLX itself does. Until now it was macOS 14.
@@ -17,6 +24,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   setting in Claude Desktop, and the forward if the port is one. (#24, #32)
 - A redirect to an address that is neither `http` nor `https` is refused by this server itself, not
   only by the system. (#36)
+- When neither the call nor `OMLX_MODEL` names a model, OCR, speech and hidden models are no longer
+  chosen, and a model that you marked in oMLX comes before others. (#50)
 
 ### Fixed
 
@@ -32,6 +41,11 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   ended the whole server. (#57)
 - The API key is also replaced in an error that writes its characters as `\u0041`, writes a control
   character inside it, or puts an accent right after it. (#51)
+- `local_classify` gives no category when the model denies it, as in "Not a question, these are
+  complaints", `不是` for the category `是`, or `スパムではない`. (#55, #56)
+- When writing a result fails, the error says that the file is empty only when that is known, another
+  file at that path is never removed, and a call that is cancelled at the very end leaves no file.
+  (#53)
 
 ## 0.4.2 (2027-01-02)
 
