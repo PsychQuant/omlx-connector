@@ -93,6 +93,21 @@ final class MCPBManifestUserConfigTests: XCTestCase {
         XCTAssertNil(env["OMLX_ALLOW_REMOTE"])
     }
 
+    // spectra-scenario: server-credential / OMLX_TOKEN is not set / the empty field of the bundle
+    func testManifestHasAFieldForTheKey() throws {
+        let userConfig = try XCTUnwrap(manifest()["user_config"] as? [String: Any])
+        let field = try XCTUnwrap(userConfig["api_key"] as? [String: Any])
+        XCTAssertEqual(field["type"] as? String, "string")
+        XCTAssertEqual(field["sensitive"] as? Bool, true, "stored as a secret, and not shown")
+        XCTAssertNotEqual(field["required"] as? Bool, true)
+        let server = try XCTUnwrap(manifest()["server"] as? [String: Any])
+        let env = try XCTUnwrap((server["mcp_config"] as? [String: Any])?["env"] as? [String: String])
+        XCTAssertEqual(env["OMLX_TOKEN"], OmlxConfig.bundleKeyPlaceholder)
+        for empty in ["", " ", OmlxConfig.bundleKeyPlaceholder] {
+            XCTAssertNil(try OmlxConfig.resolveAuthToken(environment: ["OMLX_TOKEN": empty]), empty)
+        }
+    }
+
     func testNoPlatformOverrideOpensTheGateOrDropsTheSetting() throws {
         // PR #28 verify report, row 8: `mcp_config.platform_overrides.<platform>` can carry
         // its own `env`, which replaces the top-level one on that platform. An empty one
@@ -107,6 +122,7 @@ final class MCPBManifestUserConfigTests: XCTestCase {
             XCTAssertEqual(
                 env["OMLX_BASE_URL"] as? String, OmlxConfig.bundlePlaceholder,
                 "platform_overrides.\(platform) drops the base URL setting")
+            XCTAssertEqual(env["OMLX_TOKEN"] as? String, OmlxConfig.bundleKeyPlaceholder, platform)
         }
     }
 }

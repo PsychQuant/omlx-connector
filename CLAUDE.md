@@ -392,11 +392,11 @@ make release-signed               # build → sign → notarize → pack mcpb
 arm64 only, deliberately: oMLX requires Apple silicon, so an x86_64 slice could
 never reach a working server.
 
-`minos 14.0` in a binary does not mean that it starts on macOS 14: v0.3.0 required a library
+`minos 15.0` in a binary does not mean that it starts on macOS 15: v0.3.0 required a library
 that only newer systems have, and the Mac that built it had the library (#41). Two things
 guard this now. `scripts/check-release-binary.sh` runs on both binaries before notarization and
-stops on any required library that is not on its list; confirm that macOS 14 has a library
-before you add it. The `older macOS` workflow starts both on macOS 15. GitHub has no macOS 14.
+stops on any required library that is not on its list; confirm that macOS 15 has a library
+before you add it. The `older macOS` workflow starts both on macOS 15.
 
 `scripts/build-binary.sh` makes the binaries for both, so change link options there and not in
 `build-release.sh`. After a change to the check, run `scripts/tests/check-release-binary.test.sh`;
@@ -436,7 +436,9 @@ run the three that need one, in this order:
 ```bash
 make ping           # the server answers and the MCP side sees its models
 make test-headed    # the interactive path, driven through a PTY
-# then one real tool call by hand
+# then one real tool call by hand, without a client:
+.build/debug/OmlxConnectorMCP --call local_complete '{"prompt":"Say hi"}'
+# Over MCP the input has to stay open until the answer is there: the server ends with its input.
 ```
 
 This is a human checklist and is named as one — nothing invokes it. `make test-headed` in

@@ -87,6 +87,13 @@ give_up() {
     exit 1
 }
 
+# Without this, an older macOS would download the program at every start, and then find that it
+# does not answer. The number is the one in Package.swift.
+MIN_MACOS=15
+MACOS=$(sw_vers -productVersion 2>/dev/null)
+[[ "${MACOS%%.*}" =~ ^[0-9]+$ && "${MACOS%%.*}" -lt $MIN_MACOS ]] \
+    && give_up "v${DESIRED_VERSION:-latest} needs macOS $MIN_MACOS, and this Mac has $MACOS"
+
 mkdir -p "$INSTALL_DIR" || give_up "could not create $INSTALL_DIR"
 
 # Resolve the pinned tag only. Falling back to `releases/latest` and then recording the

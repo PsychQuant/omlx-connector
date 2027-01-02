@@ -14,10 +14,10 @@ DIST_DIR="dist"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# swift-nio and swift-collections use one symbol of libswiftCompatibilitySpan, a library that
-# macOS 14 and 15 do not have. Linked as required, as Swift 6.4 does by itself, the server
-# does not start there. None of the code that uses the symbol is called by this server, so
-# the library can be optional.
+# macOS 15 does not have libswiftCompatibilitySpan. Swift 6.4 links it as required by itself, and
+# then a program does not start there. Up to 0.4.2 a dependency of the server used one symbol of
+# it, in code that the server never called. With swift-sdk 1.0.0 nothing uses it. Optional is
+# right in both cases.
 # `-weak-l` is not enough: it makes the symbol optional and leaves the library required.
 SWIFTC=$(xcrun -f swiftc)
 TOOLCHAIN=$(dirname "$(dirname "$SWIFTC")")

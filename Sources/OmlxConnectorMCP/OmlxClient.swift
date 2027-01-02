@@ -9,6 +9,8 @@ enum OmlxConfig {
 
     /// What `mcpb/manifest.json` puts in `OMLX_BASE_URL` before the host expands it.
     static let bundlePlaceholder = "${user_config.base_url}"
+    /// The same for `OMLX_TOKEN` (#22).
+    static let bundleKeyPlaceholder = "${user_config.api_key}"
 
     /// Resolved base URL, refusing non-loopback hosts unless explicitly permitted.
     ///
@@ -38,6 +40,13 @@ enum OmlxConfig {
         guard ["http", "https"].contains(url.scheme?.lowercased()) else {
             throw OmlxError.invalidConfiguration(
                 "OMLX_BASE_URL has to start with http:// or https://: \(displayAddress(url))")
+        }
+        // Requests go to fixed paths, so any other path was dropped without a word (#31). `/v1`
+        // is what other programs want there. The path is not shown: it can hold a token.
+        guard ["", "/", "/v1", "/v1/"].contains(url.path(percentEncoded: true)) else {
+            throw OmlxError.invalidConfiguration(
+                "OMLX_BASE_URL has a path. This server uses only the scheme, host and port: "
+                    + "\(displayAddress(url)). An oMLX behind a path prefix cannot be reached.")
         }
         // Three verdicts, as the launcher reads them. The opt-in covers `.remote` only: an
         // ambiguous spelling is not a machine the operator can vouch for, since the address
@@ -76,7 +85,8 @@ enum OmlxConfig {
     /// means that machine, and a proxy set in the system could carry the request elsewhere. Nor
     /// does it lead from `https` to `http` there: the text would go out unencrypted (#66).
     static func permitsRedirect(to target: URL, base: URL) -> Bool {
-        guard let host = LoopbackPolicy.writtenHost(of: target),
+        guard ["http", "https"].contains(target.scheme?.lowercased()),
+            let host = LoopbackPolicy.writtenHost(of: target),
             let configuredHost = LoopbackPolicy.writtenHost(of: base)
         else { return false }
         if isLoopback(configuredHost) { return isLoopback(host) }
@@ -109,7 +119,7 @@ enum OmlxConfig {
     ) throws -> String? {
         guard
             let value = environment["OMLX_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !value.isEmpty
+            !value.isEmpty, value != bundleKeyPlaceholder  // an empty field of the bundle
         else { return nil }
         guard value.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else {
             throw OmlxError.invalidConfiguration(
@@ -198,6 +208,7 @@ enum OmlxError: LocalizedError {
     case requestFailed(_ what: String)
     case emptyResponse
     case noModelsAvailable
+    case noTextModel
 
     var errorDescription: String? {
         switch self {
@@ -206,8 +217,11 @@ enum OmlxError: LocalizedError {
         case .nonLoopbackRefused(let host):
             return """
                 Refusing to send content to non-loopback host '\(host)'. This server exists so \
-                that content stays on this machine. If '\(host)' is a machine you own and you \
-                intend to send content there, set OMLX_ALLOW_REMOTE=1.
+                that content stays on this machine. If '\(host)' is a machine you own, forward a \
+                port of this machine to it over SSH and use that address: the README says how, \
+                under "Using an oMLX on another Mac you own". OMLX_ALLOW_REMOTE=1 permits the \
+                host itself, but then the address has to start with https:// for the text and \
+                the API key to be encrypted.
                 """
         case .ambiguousAddress(let host):
             return """
@@ -220,11 +234,13 @@ enum OmlxError: LocalizedError {
         case .serverUnreachable(let baseURL):
             return """
                 No oMLX server responding at \(baseURL). Start it with `open -a oMLX` (or \
-                `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL.
+                `omlx start`), then retry. If it runs on a different port, set OMLX_BASE_URL, or \
+                "oMLX base URL" in the settings of the extension in Claude Desktop. If the port is \
+                an SSH forward to another machine, check that the forward is running.
                 """
         case .timedOut(let baseURL, let seconds):
             return """
-                oMLX at \(baseURL) did not answer within \(String(format: "%g", seconds)) seconds. \
+                oMLX at \(baseURL) did not answer within \(shown(seconds)) seconds. \
                 It may be busy, or a text too long for it. Set OMLX_TIMEOUT to a larger number of \
                 seconds, or use a shorter text.
                 """
@@ -283,11 +299,19 @@ enum OmlxError: LocalizedError {
             return "oMLX returned no content. The model may have produced only reasoning output; try raising max_tokens."
         case .noModelsAvailable:
             return "The oMLX server reports no available models. Download one first, or set OMLX_MODEL."
+        case .noTextModel:
+            return "None of the models on the oMLX server looks like one for text: OCR, speech and hidden "
+                + "models are not chosen. Name a model in the call, or set OMLX_MODEL."
         }
     }
 }
 
 extension OmlxError: TrustedErrorMessage {}
+
+/// A time limit as it was set: `%g` would write 1,000,001 as 1e+06.
+private func shown(_ seconds: TimeInterval) -> String {
+    Int(exactly: seconds).map(String.init) ?? String(seconds)
+}
 
 // MARK: - Wire types
 
@@ -351,6 +375,34 @@ struct ModelInfo: Sendable {
     let contextWindow: Int?
     let loaded: Bool
     let type: String?
+    /// The `model_type` in the files of the model, such as `glm_ocr`.
+    var configType: String?
+    /// The user marked it in oMLX, as a favorite or to stay loaded.
+    var isMarked = false
+    var isHidden = false
+    /// It only speeds up another model, and answers nothing useful itself.
+    var isHelper = false
+    /// oMLX lists GGUF files although it can only run them with another program.
+    var isGGUF = false
+
+    /// Whether a text can be given to it without being asked to. `type` tells speech models
+    /// apart, but an OCR model is a `vlm`, as is a general model that also reads images (#50).
+    var isForText: Bool {
+        // `olmOCR-2` and `dots.ocr`, but not `SocraticLM`.
+        func saysOCR(_ name: String) -> Bool {
+            name.range(of: "ocr(?![a-z])", options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        return !isHidden && !isHelper && (loaded || !isGGUF) && ["llm", "vlm", nil].contains(type)
+            && !saysOCR(configType ?? "") && !saysOCR(id)
+    }
+
+    /// The model for a call that names none: one that the user marked, and above all one that is
+    /// in memory, because loading takes time. Else the first one.
+    static func choice(from models: [ModelInfo]) -> ModelInfo? {
+        let usable = models.filter(\.isForText)
+        return usable.first { $0.loaded && $0.isMarked } ?? usable.first(where: \.loaded)
+            ?? usable.first(where: \.isMarked) ?? usable.first
+    }
 }
 
 /// Outcome of a completion, with reasoning kept separate from the answer.
@@ -430,7 +482,12 @@ actor OmlxClient: OmlxClienting {
                 id: id,
                 contextWindow: row["max_context_window"] as? Int,
                 loaded: (row["loaded"] as? Bool) ?? false,
-                type: row["model_type"] as? String
+                type: row["model_type"] as? String,
+                configType: row["config_model_type"] as? String,
+                isMarked: row["is_favorite"] as? Bool == true || row["pinned"] as? Bool == true,
+                isHidden: row["is_hidden"] as? Bool == true,
+                isHelper: row["is_helper"] as? Bool == true,
+                isGGUF: row["model_format"] as? String == "gguf"
             )
         }
     }
@@ -520,9 +577,8 @@ actor OmlxClient: OmlxClienting {
         if let cachedFallbackModel { return cachedFallbackModel }
 
         let models = try await listModels()
-        // Prefer a model already in memory — it avoids a cold start entirely.
-        let choice = models.first(where: { $0.loaded }) ?? models.first
-        guard let id = choice?.id else { throw OmlxError.noModelsAvailable }
+        guard !models.isEmpty else { throw OmlxError.noModelsAvailable }
+        guard let id = ModelInfo.choice(from: models)?.id else { throw OmlxError.noTextModel }
         cachedFallbackModel = id
         return id
     }
@@ -551,7 +607,9 @@ actor OmlxClient: OmlxClienting {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: req)
+            (data, response) = try await session.answer(to: req)
+        } catch is NoAnswer {
+            throw OmlxError.requestFailed("the system reported neither an answer nor an error")
         } catch let urlError as URLError {
             // The overwhelmingly common failure is "the server isn't running", and
             // URLError's own message does not say so. Translate before it reaches
@@ -588,12 +646,19 @@ actor OmlxClient: OmlxClienting {
         case 401:
             throw refusal(from: http.url ?? url)
         default:
-            let detail = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
-                ?? String(data: data, encoding: .utf8)
-                ?? "no response body"
-            throw OmlxError.httpError(
-                status: http.statusCode, message: sanitizeErrorMessage(detail, hiding: authToken))
+            throw OmlxError.httpError(status: http.statusCode, message: errorText(of: data))
         }
+    }
+
+    /// What an error answer says, as far as it can be read.
+    func errorText(of data: Data) -> String {
+        let named = (try? decoder.decode(ErrorEnvelope.self, from: data))?.error?.message
+        // Without a text in the usual place, the whole answer can still say something.
+        for detail in [named, String(decoding: data, as: UTF8.self)].compactMap({ $0 }) {
+            let message = sanitizeErrorMessage(detail, hiding: authToken)
+            if !message.allSatisfy(\.isWhitespace) { return message }
+        }
+        return "no response body"
     }
 
     /// Why `address` answered with 401, as far as this side can know.
