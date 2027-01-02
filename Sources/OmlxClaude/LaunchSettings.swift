@@ -452,6 +452,10 @@ enum LaunchSettings {
         guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
             return .unusable(reason: "no host could be read from it")
         }
+        // A message names the host that is not loopback, and `name%40host` can hold a password.
+        guard ProbeTarget.looksLikeHost(host) else {
+            return .unusable(reason: "its host is not a host name or an IP address")
+        }
         return LoopbackPolicy.classify(host) == .loopback ? .loopback : .notLoopback(host: host)
     }
 

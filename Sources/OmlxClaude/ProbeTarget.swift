@@ -91,10 +91,11 @@ enum ProbeTarget {
         serverFile: (() -> OmlxServerFile)? = nil
     ) -> Result<URL, LaunchError> {
         var host = nonEmpty(value(of: "--host", in: arguments))
+        var hostSource = "--host"
         var port: Int?
         if let flagPort = nonEmpty(value(of: "--port", in: arguments)) {
             guard let parsed = Int(flagPort), (1...65535).contains(parsed) else {
-                return .failure(.unusableAddress(detail: "--port must be 1-65535, got \(shown(flagPort))"))
+                return .failure(.unusableAddress(detail: "--port must be 1-65535, got \(shownPort(flagPort))"))
             }
             port = parsed
         }
@@ -103,13 +104,13 @@ enum ProbeTarget {
         case .failure(let error):
             return .failure(error)
         case .success(let address?):
-            host = host ?? address.host
+            if host == nil { (host, hostSource) = (address.host, "OMLX_URL") }
             port = port ?? address.port
         case .success(nil):
             break
         }
 
-        if host == nil { host = nonEmpty(environment["OMLX_HOST"]) }
+        if host == nil { (host, hostSource) = (nonEmpty(environment["OMLX_HOST"]), "OMLX_HOST") }
         if port == nil, let raw = nonEmpty(environment["OMLX_PORT"]) {
             // Python's int() also takes "8_100" and non-ASCII digits; refuse what this might
             // read differently rather than guess which port oMLX will use.
@@ -118,7 +119,7 @@ enum ProbeTarget {
                 let parsed = Int(trimmed), (1...65535).contains(parsed)
             else {
                 return .failure(.unusableAddress(detail: """
-                    OMLX_PORT must be a plain port number 1-65535, got \(shown(raw))
+                    OMLX_PORT must be a plain port number 1-65535, got \(shownPort(raw))
                     """))
             }
             port = parsed
@@ -131,7 +132,7 @@ enum ProbeTarget {
                 break
             case .values(let fileHost, let filePort, let fileTLS):
                 tls = fileTLS
-                host = host ?? fileHost
+                if host == nil { (host, hostSource) = (fileHost, "server.host in oMLX's settings.json") }
                 if port == nil, let filePort {
                     guard (1...65535).contains(filePort) else {
                         return .failure(.unusableAddress(detail: """
@@ -153,14 +154,19 @@ enum ProbeTarget {
         components.scheme = "http"
         components.port = port ?? defaultPort
         let rawHost = tls ? defaultHost : connectHost(host ?? defaultHost)
-        // Before the loopback check: that one names the host, and would advise the opt-in for it.
-        // The whole value, not the first entry of the list: a password can have a comma in it.
-        if !tls, let host, canHoldPassword(host) {
-            return .failure(.unusableAddress(detail: """
-                The host (from --host, OMLX_HOST or oMLX's settings.json) is not a host name or an \
-                IP address: \(shown(host))
-                """))
+        // The messages below repeat the host, and the one of the loopback check advises the
+        // opt-in for it. A host that does not look like one may hold a password (#75). The rest of
+        // a comma list counts for the message only, since oMLX uses the first entry.
+        let withheld = LaunchError.unusableAddress(detail: """
+            The host in \(hostSource) is not a host name or an IP address. It is not shown, because \
+            it can hold a password. Give only the name or the address, without http://, a user name \
+            or a path.
+            """)
+        let wholeIsPlain = tls || looksLikeHost(host ?? defaultHost)
+        func refusal(_ error: LaunchError) -> Result<URL, LaunchError> {
+            .failure(wholeIsPlain ? error : withheld)
         }
+        guard looksLikeHost(rawHost) else { return .failure(withheld) }
 
         // Bracket IPv6 literals, and *only* those. Round 1 bracketed anything containing
         // a colon, which turned `--host evil.com:9999` into a usable-looking
@@ -169,11 +175,11 @@ enum ProbeTarget {
         components.host = bare
         if bare.contains(":") {
             guard isIPv6Literal(bare) else {
-                return .failure(.unusableAddress(detail: "'\(rawHost)' is not a valid host."))
+                return refusal(.unusableAddress(detail: "'\(rawHost)' is not a valid host."))
             }
             components.host = "[\(bare)]"
         } else if bare != rawHost {
-            return .failure(.unusableAddress(detail: "'\(rawHost)': brackets are for IPv6 addresses."))
+            return refusal(.unusableAddress(detail: "'\(rawHost)': brackets are for IPv6 addresses."))
         }
 
         // The opt-in covers `.remote` and deliberately does not cover `.nonCanonical`. An
@@ -186,29 +192,37 @@ enum ProbeTarget {
             break
         case .remote:
             guard LoopbackPolicy.allowsRemote(environment: environment) else {
-                return .failure(
+                return refusal(
                     .nonLoopbackRefused(host: bare, url: components.url?.absoluteString ?? bare))
             }
         case .nonCanonical:
-            return .failure(.ambiguousAddress(host: bare))
+            return refusal(.ambiguousAddress(host: bare))
         }
 
         guard let url = components.url else {
-            return .failure(.unusableAddress(detail: "'\(rawHost)' is not a valid host."))
+            return refusal(.unusableAddress(detail: "'\(rawHost)' is not a valid host."))
         }
         return .success(url)
     }
 
-    /// Whether a value that should be a host or a port has the characters of a longer address.
-    /// Then it may hold a password or a token, and where is not known, since it did not parse.
-    static func canHoldPassword(_ value: String) -> Bool {
-        value.contains { "@/?#".contains($0) }
+    /// Whether a value, or each entry of a comma list, looks like a host name or an IP address,
+    /// with or without a port. It asks for what a host may be made of. A list of what a password
+    /// may be next to (`@`, then `%40`, a full-width `＠`, `;`) is never complete (#75).
+    ///
+    /// Letters outside ASCII are in, so that the message about them can name the host. A single
+    /// colon needs digits after it: `user:word` is no host. A `%` is for the zone of an IPv6
+    /// address (`fe80::1%en0`) only.
+    static func looksLikeHost(_ value: String) -> Bool {
+        let name = #"[\p{L}\p{N}._-]*(?::[0-9]*)?"#
+        let ipv6 = #"\[?[0-9A-Fa-f.]*(?::[0-9A-Fa-f.]*){2,}(?:%[A-Za-z0-9]{1,16})?\]?(?::[0-9]*)?"#
+        let entry = #"\s*(?:\#(name)|\[\#(name)\]|\#(ipv6))\s*"#
+        return value.range(of: #"\A\#(entry)(?:,\#(entry))*\z"#, options: .regularExpression) != nil
     }
 
-    /// A refused value as a message may repeat it (#75).
-    static func shown(_ value: String) -> String {
-        canHoldPassword(value)
-            ? "a value that is not shown, because it can hold a password" : "'\(value)'"
+    /// A refused port as a message may repeat it: only one that looks like a number.
+    static func shownPort(_ value: String) -> String {
+        value.range(of: #"\A[0-9\s._+-]{1,20}\z"#, options: .regularExpression) != nil
+            ? "'\(value)'" : "something else"
     }
 
     /// An empty value is no value: oMLX's `args.host or settings.server.host` skips it.
@@ -240,12 +254,12 @@ enum ProbeTarget {
         else {
             // Silently falling back to the default would point us at a different server than
             // the operator asked for, which is the failure class this type exists to prevent.
-            return .failure(.unusableAddress(detail: "OMLX_URL must be http://host:port, got \(shown(raw))"))
+            return .failure(.unusableAddress(detail: "OMLX_URL must be http://host:port, and it does not have that form."))
         }
         guard scheme == "http" else {
             return .failure(.unusableAddress(detail: """
                 OMLX_URL must be http://host:port — omlx launch connects over plain http and \
-                cannot be told otherwise, got \(scheme)
+                cannot be told otherwise, and this is \(scheme == "https" ? "https" : "another scheme")
                 """))
         }
         // Named, not repeated: each of these can hold a password or a token.
@@ -259,6 +273,12 @@ enum ProbeTarget {
             return .failure(.unusableAddress(detail: """
                 OMLX_URL must be http://host:port — omlx launch takes only a host and a port, and \
                 this carries more: \(extras.joined(separator: ", "))
+                """))
+        }
+        guard looksLikeHost(host) else {
+            return .failure(.unusableAddress(detail: """
+                OMLX_URL must be http://host:port, and its host is not a host name or an IP address. \
+                It is not shown, because it can hold a password.
                 """))
         }
         guard LoopbackPolicy.classify(host) != .nonCanonical else { return .failure(.ambiguousAddress(host: host)) }
