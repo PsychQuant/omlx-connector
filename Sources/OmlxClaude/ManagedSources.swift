@@ -28,6 +28,7 @@ extension LaunchSettings {
     static func managedGate(
         baseURL: String,
         inherited: [String: Any],
+        hasForwardedSettings: Bool = false,
         autoModeOptIn: Bool = autoModeOptIn(),
         crossSession: Bool = false,
         paths: [URL] = managedScopePaths(),
@@ -71,8 +72,11 @@ extension LaunchSettings {
         // The policy can name another address on this machine, and then that one is used.
         let host = bareHost(ofURL: env["ANTHROPIC_BASE_URL"] as? String ?? baseURL)
         // Measured: Claude Code goes by `no_proxy` where both are set, and this launch sets both.
+        // A `--settings` of the user's replaces what this launch sets. `forwardedSettingsVerdict`
+        // judges that one, and says what to add to it.
         let inForce = env["no_proxy"] ?? loopbackBypass(baseURL: baseURL, inherited: inherited)["no_proxy"] as Any
-        if !bypassCovers(inForce, host: host) { return .failure(.managedProxyRefused(host: host)) }
+        let isJudgedLater = hasForwardedSettings && env["no_proxy"] == nil
+        if !isJudgedLater, !bypassCovers(inForce, host: host) { return .failure(.managedProxyRefused(host: host)) }
 
         let conflicts = managedConflicts(
             managedSettings: settings, autoModeOptIn: autoModeOptIn, crossSession: crossSession,

@@ -18,15 +18,20 @@ import OmlxConnectorCore
 
 let forwarded = Array(CommandLine.arguments.dropFirst())
 
+if forwarded.first == SessionFolder.waitOption, forwarded.count == 2 {
+    SessionFolder.waitAndFinish(path: forwarded[1])
+    exit(0)
+}
+
 // Before anything reads the environment; see LaunchSettings.environmentKeysToRemove.
 for key in LaunchSettings.environmentKeysToRemove { unsetenv(key) }
 
-if forwarded.contains("--version") || forwarded.contains("-v") {
+if LaunchSettings.asksFor(["--version", "-v"], arguments: forwarded) {
     print(LauncherIdentity.versionString)
     exit(0)
 }
 
-if forwarded.contains("--help") || forwarded.contains("-h") {
+if LaunchSettings.asksFor(["--help", "-h"], arguments: forwarded) {
     print(LauncherIdentity.helpMessage)
     exit(0)
 }
@@ -163,7 +168,9 @@ let crossSession = ProbeTarget.flagPresent("--cross-session", in: forwarded)
 let userSettings = LaunchSettings.loadUserSettings()
 let userEnv = userSettings["env"] as? [String: Any] ?? [:]
 switch LaunchSettings.managedGate(
-    baseURL: probeURL, inherited: LaunchSettings.inheritedEnv(userEnv: userEnv), crossSession: crossSession)
+    baseURL: probeURL, inherited: LaunchSettings.inheritedEnv(userEnv: userEnv),
+    hasForwardedSettings: LaunchSettings.forwardedSettingsValue(arguments: forwarded) != nil,
+    crossSession: crossSession)
 {
 case .failure(let error): fail(error)
 case .success(let notice?): note("\(LauncherIdentity.name): \(notice)")
@@ -186,16 +193,6 @@ if !conflicts.isEmpty {
         """)
 }
 
-let settings: String
-do {
-    settings = try LaunchSettings.settingsJSON(
-        baseURL: probeURL, authToken: authToken,
-        userEnv: userEnv,
-        crossSession: crossSession)
-} catch {
-    fail(error)
-}
-
 // A --settings the operator passed lands AFTER ours, and Claude Code reads only the last
 // one — measured, not assumed (see ForwardedSettingsVerdict). So theirs does not merge with
 // ours, it replaces it whole. Refuse unless it keeps the session where the check above looked;
@@ -203,7 +200,7 @@ do {
 switch LaunchSettings.forwardedSettingsOutcome(
     LaunchSettings.forwardedSettingsVerdict(
         arguments: forwarded, baseURL: probeURL,
-        managedAddress: (LaunchSettings.loadManagedSettings()["env"] as? [String: Any])?["ANTHROPIC_BASE_URL"] as? String))
+        managedEnv: LaunchSettings.loadManagedSettings()["env"] as? [String: Any] ?? [:]))
 {
 case .silent:
     break
@@ -220,10 +217,35 @@ for (key, bypass) in LaunchSettings.loopbackBypass(
     setenv(key, bypass, 1)
 }
 
+// The files of this session; see SessionFolder. Nothing below asks or refuses anything any more.
+SessionFolder.removeUnused(in: SessionFolder.parent())
+var created: SessionFolder?
+let session: SessionFolder
+do {
+    session = try SessionFolder.create(in: SessionFolder.parent())
+    created = session
+    // oMLX asks its server for the models before it starts Claude Code. With `--api-key` it has
+    // the key; the one in OMLX_TOKEN it does not know (#64).
+    if case .known(let key) = authToken, ProbeTarget.value(of: "--api-key", in: forwarded) == nil,
+        let folder = try session.makeOmlxSettings(key: key), let starter = try session.makeStarter()
+    {
+        setenv("PATH", starter.path + ":" + (ProcessInfo.processInfo.environment["PATH"] ?? ""), 1)
+        setenv("OMLX_BASE_PATH", folder.path, 1)
+    }
+    try SessionFolder.write(
+        Data(LaunchSettings.settingsJSON(
+            baseURL: probeURL, authToken: authToken, userEnv: userEnv, crossSession: crossSession).utf8),
+        to: session.payload)
+} catch {
+    created?.remove()
+    fail(LaunchError.sessionFolderFailed(path: SessionFolder.parent().path, reason: error.localizedDescription))
+}
+session.waitInBackground()
+
 // exec, not spawn: this process should disappear, leaving Claude Code owning the
 // terminal, the signals and the exit status.
 // OMLX_URL reaches oMLX as flags, since oMLX does not read it; see ProbeTarget.omlxLaunchArguments.
-let argv = ["omlx", "launch", "claude", "--settings", settings]
+let argv = ["omlx", "launch", "claude", "--settings", session.payload.path]
     + ProbeTarget.launchArguments(
         forwarded: forwarded, extra: ProbeTarget.omlxLaunchArguments(arguments: forwarded))
 var cargs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) }
@@ -231,4 +253,5 @@ cargs.append(nil)
 execvp("omlx", &cargs)
 
 // execvp only returns on failure.
+session.remove()
 fail(LaunchError.omlxNotInstalled)

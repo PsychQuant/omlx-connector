@@ -697,14 +697,17 @@ final class ForwardedSettingsTests: XCTestCase {
     }
 
     func testTheExemptionHasToCoverTheAddressThatManagedSettingsName() {
-        func missing(_ noProxy: String) -> [String]? {
+        func missing(_ noProxy: String, managed: [String: Any] = [:]) -> [String]? {
             let text = complete(["NO_PROXY": noProxy, "no_proxy": noProxy])
             return self.missing(LaunchSettings.forwardedSettingsVerdict(
                 arguments: ["--settings", text], baseURL: "http://127.0.0.1:8000",
-                managedAddress: "http://127.0.0.2:8000"))
+                managedEnv: ["ANTHROPIC_BASE_URL": "http://127.0.0.2:8000"].merging(managed) { _, new in new }))
         }
         XCTAssertEqual(missing("127.0.0.1"), ["NO_PROXY", "no_proxy"])
         XCTAssertNil(missing("127.0.0.2"))
+        // A managed exemption wins over theirs, in both directions (#60).
+        XCTAssertNil(missing("127.0.0.1", managed: ["NO_PROXY": "127.0.0.2", "no_proxy": "127.0.0.2"]))
+        XCTAssertEqual(missing("127.0.0.2", managed: ["no_proxy": ".corp"]), ["no_proxy"])
     }
 
     func testATrailingCommaIsRefused() {
