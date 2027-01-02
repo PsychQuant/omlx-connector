@@ -420,8 +420,8 @@ enum LaunchSettings {
     /// checks treated "no host" as "nothing to object to", which is fail-open.
     ///
     /// So anything outside the plain `http(s)://host[:port][/path]` shape is **unusable**, not
-    /// judged: whitespace, control characters, a backslash, userinfo, another scheme, or no
-    /// readable host. That rejects some strings WHATWG would accept; the cost is a refusal
+    /// judged: whitespace, control characters, a backslash, userinfo, another scheme, no
+    /// readable host, or one that does not look like a host (`name%40host`). That rejects some strings WHATWG would accept; the cost is a refusal
     /// with a reason, the alternative is content leaving the machine.
     enum BaseURLJudgement: Equatable {
         case loopback
@@ -451,6 +451,10 @@ enum LaunchSettings {
 
         guard let url = URL(string: raw), let host = LoopbackPolicy.writtenHost(of: url) else {
             return .unusable(reason: "no host could be read from it")
+        }
+        // A message names the host that is not loopback, and `name%40host` can hold a password.
+        guard ProbeTarget.looksLikeHost(host) else {
+            return .unusable(reason: "its host is not a host name or an IP address")
         }
         return LoopbackPolicy.classify(host) == .loopback ? .loopback : .notLoopback(host: host)
     }
