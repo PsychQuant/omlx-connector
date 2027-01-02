@@ -390,7 +390,7 @@ curl -X POST http://127.0.0.1:8000/v1/models/<model-id>/unload
 ```
 
 If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
-`-H "Authorization: Bearer $OMLX_TOKEN"`.
+`-H "Authorization: Bearer $OMLX_TOKEN"`, with the key in that variable.
 
 ## Configuration
 
@@ -398,7 +398,7 @@ If you set `OMLX_BASE_URL`, use that address here. If oMLX has an API key, add
 |---|---|---|
 | `OMLX_BASE_URL` | `http://127.0.0.1:8000` | oMLX server; empty = default. Non-loopback refused unless `OMLX_ALLOW_REMOTE=1` |
 | `OMLX_ALLOW_REMOTE` | unset | Set to `1` to permit a non-loopback host you own. An SSH forward is [usually the better way](#using-an-omlx-on-another-mac-you-own). For the MCP server it covers only the host in `OMLX_BASE_URL`: a redirect to any other host is refused |
-| `OMLX_TOKEN` | unset | API key of oMLX, if it requires one: see [oMLX with an API key](#omlx-with-an-api-key) |
+| `OMLX_TOKEN` | unset | API key of oMLX, if it requires one. If unset, the MCP server uses the key of the oMLX on this Mac: see [oMLX with an API key](#omlx-with-an-api-key) |
 | `OMLX_MODEL` | unset | Default model id. If unset, the first loaded model is used, else the first available |
 | `OMLX_TIMEOUT` | `120` | Per-request timeout in seconds. Cold starts need headroom |
 | `OMLX_CONNECTOR_NO_BANNER` | unset | Suppress the stderr startup line |
@@ -409,8 +409,14 @@ Once an API key is set in oMLX, it refuses requests without one.
 
 **For an oMLX on this Mac there is nothing to set up.** When `OMLX_TOKEN` is not set, the MCP
 server reads the key from the settings of oMLX (`~/.omlx/settings.json`) when it starts. It uses
-that key only for an address on this machine with the port in those settings. Restart the program
-that starts the server after you changed the key in oMLX.
+that key only when `OMLX_BASE_URL` is the address in those settings, for example
+`http://127.0.0.1:8000`. `localhost` does not count: another program can answer there. Restart the
+program that starts the server after you changed the key in oMLX.
+
+**This does not recognize oMLX itself.** Whatever listens on that address gets the key, also an
+[SSH forward](#using-an-omlx-on-another-mac-you-own) to another Mac on the same port. Set
+`OMLX_TOKEN` for a forward. If you start oMLX with a key from `--api-key` or `OMLX_API_KEY`, its
+settings do not have that key, so set `OMLX_TOKEN` then too.
 
 For [an oMLX on another Mac](#using-an-omlx-on-another-mac-you-own), or to use another key, put it in
 `OMLX_TOKEN`, in the environment that starts the server:
@@ -435,7 +441,8 @@ Everything that Claude Code starts from that shell can read the variable. `omlx-
 it too and passes the key on the command line, where other programs can see it
 ([#8](https://github.com/PsychQuant/omlx-connector/issues/8)). With `OMLX_ALLOW_REMOTE=1` it also
 sends the key to the other machine over plain `http`, because `omlx launch` knows no other way.
-It does not read the key from the settings of oMLX. What follows is about the MCP server.
+Without the variable, `omlx launch` uses the key in the settings of oMLX by itself. What follows is
+about the MCP server.
 
 The key is sent only to the address in `OMLX_BASE_URL`, and requests to this machine do not use
 a proxy. The server cannot tell whether the program at that address is oMLX. A redirect to another address does
@@ -484,7 +491,8 @@ The Claude Desktop bundle cannot be used this way yet, because it has no field f
    8000 in the next steps.
 3. **On A**, put the key of B in `OMLX_TOKEN`, as in
    [oMLX with an API key](#omlx-with-an-api-key). If the key of an oMLX on A is in your keychain
-   already, use another name than `omlx-api-key` for this one, in both commands there.
+   already, use another name than `omlx-api-key` for this one, in both commands there. Do not leave
+   this step out: with port 8000, the MCP server would send the key of the oMLX on A to B.
 
    For the MCP tools with port 8001, also set `OMLX_BASE_URL=http://127.0.0.1:8001` in the same
    place. The tools then use B, and no longer the oMLX on A.

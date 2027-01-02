@@ -1,4 +1,5 @@
 import Foundation
+import OmlxConnectorCore
 import XCTest
 
 @testable import OmlxConnectorMCP
@@ -31,25 +32,45 @@ final class AuthTokenConfigTests: XCTestCase {
             try text.write(to: folder.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
         }
         func key(_ address: String, _ environment: [String: String] = [:]) throws -> String? {
-            try OmlxConfig.authToken(for: URL(string: address)!, environment: environment, home: home)
+            let environment = ["HOME": home.path].merging(environment) { $1 }
+            return try OmlxConfig.serverKey(for: URL(string: address)!, environment: environment)?.value
         }
         let local = "http://127.0.0.1:8000"
         XCTAssertNil(try key(local), "no file")
 
-        try write(#"{"server":{"port":8000},"auth":{"api_key":"from-file"}}"#, ".omlx")
+        try write(#"{"server":{"host":"127.0.0.1","port":8000},"auth":{"api_key":"from-file"}}"#, ".omlx")
         XCTAssertEqual(try key(local), "from-file")
-        XCTAssertEqual(try key("http://localhost:8000"), "from-file")
         XCTAssertEqual(try key(local, ["OMLX_TOKEN": " "]), "from-file")
         XCTAssertEqual(try key(local, ["OMLX_TOKEN": "set"]), "set")
-        XCTAssertNil(try key("http://127.0.0.1:8001"), "another port")
-        XCTAssertNil(try key("http://127.0.0.1"), "port 80")
-        XCTAssertNil(try key("https://gpu.lan:8000"), "another machine")
+        for other in [
+            "http://127.0.0.1:8001", "http://127.0.0.1", "https://127.0.0.1:8000", "http://localhost:8000",
+            "http://[::1]:8000", "http://127.0.0.2:8000", "http://gpu.lan:8000", "https://gpu.lan:8000",
+        ] {
+            XCTAssertNil(try key(other), other)
+        }
+
+        // The address in the settings, and the one address that it stands for.
+        for (server, address, expected) in [
+            (#""host":"0.0.0.0""#, local, "k"), (#""host":"127.0.0.1, 192.168.0.9""#, local, "k"),
+            (#""host":"localhost""#, local, "k"), (#""host":"localhost""#, "http://localhost:8000", nil),
+            (#""host":"::1""#, "http://[::1]:8000", "k"), (#""host":"::1""#, local, nil),
+            (#""host":"192.168.0.9""#, local, nil), (#""host":"192.168.0.9""#, "http://192.168.0.9:8000", nil),
+            (#""host":7"#, local, nil), (#""port":80"#, "http://127.0.0.1", "k"),
+            (#""port":"8000""#, local, "k"), (#""port":9000"#, local, nil), (#""port":null"#, local, nil),
+            (#""port":true"#, "http://127.0.0.1:1", nil), (#""port":8000.0"#, local, nil),
+            (#""port":8000,"port":9000"#, local, nil),
+        ] as [(String, String, String?)] {
+            try write(#"{"server":{\#(server)},"auth":{"api_key":"k"}}"#, ".omlx")
+            XCTAssertEqual(try key(address), expected, "\(server) \(address)")
+        }
+        try write(#"{"server":{"host":"192.168.0.9"},"tls":{"enabled":true},"auth":{"api_key":"k"}}"#, ".omlx")
+        XCTAssertEqual(try key(local), "k", "with https on, http is on 127.0.0.1")
 
         for (text, expected) in [
-            (#"{"auth":{"api_key":"k"}}"#, "k"), (#"{"server":{"port":"8000"},"auth":{"api_key":"k"}}"#, "k"),
-            (#"{"server":{"port":9000},"auth":{"api_key":"k"}}"#, nil), (#"{"server":{"port":null},"auth":{"api_key":"k"}}"#, nil),
+            (#"{"auth":{"api_key":"k"}}"#, "k"), (#"{"server":[],"auth":{"api_key":"k"}}"#, nil),
             (#"{"auth":{"api_key":""}}"#, nil), (#"{"auth":{"api_key":"a b"}}"#, nil), (#"{"auth":{"api_key":7}}"#, nil),
-            ("{}", nil), ("not json", nil),
+            (#"{"auth":{"api_key":"old","api_key":"new"}}"#, nil), (#"{"auth":{"api_key":"k"},}"#, nil),
+            ("{}", nil), ("not json", nil), ("", nil),
         ] as [(String, String?)] {
             try write(text, ".omlx")
             XCTAssertEqual(try key(local), expected, text)
@@ -58,14 +79,47 @@ final class AuthTokenConfigTests: XCTestCase {
         // The folder can be elsewhere.
         try write(#"{"auth":{"api_key":"moved"}}"#, "models")
         try write(#"{"auth":{"api_key":"written"}}"#, "disk")
+        try write(#"{"auth":{"api_key":"home"}}"#, ".")
         XCTAssertEqual(try key(local, ["OMLX_BASE_PATH": "~/models"]), "moved")
         XCTAssertEqual(try key(local, ["OMLX_BASE_PATH": home.path + "/models"]), "moved")
+        XCTAssertEqual(try key(local, ["OMLX_BASE_PATH": "~"]), "home")
         XCTAssertNil(try key(local, ["OMLX_BASE_PATH": "~somebody/models"]))
         let app = home.appendingPathComponent("Library/Application Support/oMLX")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         try (home.path + "/disk\n").write(to: app.appendingPathComponent("base-path"), atomically: true, encoding: .utf8)
         XCTAssertEqual(try key(local), "written")
+        XCTAssertEqual(try key(local, ["OMLX_BASE_PATH": ""]), "written")
         XCTAssertEqual(try key(local, ["OMLX_BASE_PATH": "~/models"]), "moved")
+    }
+
+    func testSettingsThatAreNoOrdinaryFileDoNotHoldUpTheStart() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("omlx-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".omlx/settings.json")
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let environment = ["HOME": home.path]
+        XCTAssertEqual(OmlxSettings.contents(environment: environment), .absent, "a folder")
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(mkfifo(file.path, 0o600), 0)
+        guard case .uncheckable = OmlxSettings.contents(environment: environment) else { return XCTFail("a pipe") }
+        try FileManager.default.removeItem(at: file)
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 17 << 20)
+        try handle.close()
+        guard case .uncheckable = OmlxSettings.contents(environment: environment) else { return XCTFail("17 MB") }
+        XCTAssertNil(try OmlxConfig.serverKey(for: URL(string: "http://127.0.0.1:8000")!, environment: environment))
+    }
+
+    func testTheAdviceAfterARefusalDependsOnWhereTheKeyIsFrom() {
+        func text(_ error: OmlxError) -> String { error.errorDescription ?? "" }
+        let variable = text(.apiKeyRefused(baseURL: "http://127.0.0.1:8000", source: .variable))
+        XCTAssertTrue(variable.contains("refused the API key in OMLX_TOKEN"), variable)
+        let settings = text(.apiKeyRefused(baseURL: "http://127.0.0.1:8000", source: .omlxSettings))
+        XCTAssertTrue(settings.contains("from the settings of oMLX") && settings.contains("set OMLX_TOKEN"), settings)
+        XCTAssertFalse(settings.contains("in OMLX_TOKEN"), settings)
+        let held = text(.apiKeyHeldBack(reason: "r", source: .omlxSettings))
+        XCTAssertFalse(held.contains("OMLX_TOKEN"), held)
     }
 
     // spectra-scenario: server-credential / OMLX_TOKEN is not set / the key reaches the request
@@ -335,7 +389,7 @@ final class AuthTokenRequestTests: XCTestCase {
         let server = try FakeHTTPServer { _ in Self.refusal }
         defer { server.stop() }
         let message = await failure(client(for: server))
-        XCTAssertTrue(message.contains("refused the API key") && message.contains("OMLX_TOKEN"), message)
+        XCTAssertTrue(message.contains("refused the API key in OMLX_TOKEN"), message)
         XCTAssertFalse(message.contains(Self.key), message)
     }
 

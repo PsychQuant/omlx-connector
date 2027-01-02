@@ -363,8 +363,10 @@ points. `RedirectGate`, the session's delegate in the MCP server, follows a redi
 The preflight of `omlx-claude` follows none (`NoRedirects`). Do not create a `URLSession`
 without one of the two.
 
-The API key (`OMLX_TOKEN`, or else the one in the settings of oMLX on this machine: `OmlxKeyFile.swift`) follows a stricter rule than the text: it goes only to the scheme,
-host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
+The API key is `OMLX_TOKEN`, or else the one in the settings of oMLX on this machine, and that
+one only for the address in those settings (`OmlxKeyFile.swift`). `OmlxSettings` in the core is the
+only reader of that file, for both programs. The key follows a stricter rule than the text: it goes
+only to the scheme, host and port of `OMLX_BASE_URL`, because another port on this machine can be another program,
 and to another machine only over `https`. Where the configured address may not get it,
 `request()` stops before the text leaves too (#66). `RedirectGate` sets or removes the header on every
 redirect. No message may contain the key: text from the server goes through

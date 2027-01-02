@@ -4,7 +4,7 @@ Every program that starts the MCP server needs its own copy of the API key of oM
 
 ## Proposed Solution
 
-When `OMLX_TOKEN` is not set, read the key from the settings of oMLX, and use it only for an address on this machine with the port in those settings.
+When `OMLX_TOKEN` is not set, read the key from the settings of oMLX, and use it only for the address in those settings.
 
 ## Non-Goals
 
@@ -20,6 +20,6 @@ When `OMLX_TOKEN` is not set, read the key from the settings of oMLX, and use it
 
 - Affected specs: server-credential (modified)
 - Affected code:
-  - New: Sources/OmlxConnectorMCP/OmlxKeyFile.swift
-  - Modified: Sources/OmlxConnectorMCP/main.swift, Sources/OmlxConnectorMCP/OmlxClient.swift, Sources/OmlxConnectorMCP/Identity.swift, Tests/OmlxConnectorMCPTests/AuthTokenTests.swift, README.md, CHANGELOG.md, CLAUDE.md, mcpb/PRIVACY.md
+  - New: Sources/OmlxConnectorMCP/OmlxKeyFile.swift, Sources/OmlxConnectorCore/OmlxSettings.swift (moved from Sources/OmlxClaude/OmlxServerFile.swift), Sources/OmlxConnectorCore/JSONText.swift
+  - Modified: Sources/OmlxConnectorMCP/main.swift, Sources/OmlxConnectorMCP/OmlxClient.swift, Sources/OmlxConnectorMCP/Identity.swift, Sources/OmlxClaude/ProbeTarget.swift, Sources/OmlxClaude/LaunchSettings.swift, mcpb/manifest.json, Tests/OmlxConnectorMCPTests/AuthTokenTests.swift, README.md, CHANGELOG.md, CLAUDE.md, mcpb/PRIVACY.md
   - Removed: none

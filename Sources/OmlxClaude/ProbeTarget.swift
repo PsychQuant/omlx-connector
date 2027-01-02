@@ -244,12 +244,7 @@ enum ProbeTarget {
 
     /// What `omlx launch` connects to for a bind address: the first non-empty entry of a comma
     /// list, with a wildcard (`0.0.0.0`, `::`, or nothing) replaced by 127.0.0.1.
-    static func connectHost(_ host: String) -> String {
-        let first = host.split(separator: ",", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty } ?? ""
-        return ["", "0.0.0.0", "::"].contains(first) ? defaultHost : first
-    }
+    static func connectHost(_ host: String) -> String { OmlxSettings.connectHost(host) }
 
     /// `OMLX_URL` as the host and port `omlx launch` can be given, or nil when it is unset.
     ///
@@ -447,5 +442,20 @@ enum ProbeTarget {
         if token.isEmpty { return true }
         if !token.hasPrefix("-") { return true }
         return token.range(of: #"^-\d+(\.\d+)?$"#, options: .regularExpression) != nil
+    }
+
+    // The reader is shared with the MCP server; these are the names this file and its tests use.
+    typealias OmlxServerFile = OmlxSettings.Server
+
+    static func readOmlxServerFile(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> OmlxServerFile { OmlxSettings.server(environment: environment) }
+
+    static func parseOmlxServerFile(_ text: String, path: String) -> OmlxServerFile {
+        OmlxSettings.server(in: text, path: path)
+    }
+
+    static func omlxSettingsPath(environment: [String: String], home: URL, bootstrap: String?) -> URL? {
+        OmlxSettings.path(environment: environment, home: home, bootstrap: bootstrap)
     }
 }
