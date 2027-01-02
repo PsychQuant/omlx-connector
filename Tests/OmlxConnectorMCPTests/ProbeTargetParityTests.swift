@@ -392,8 +392,12 @@ final class RefusedAddressMessageTests: XCTestCase {
         }
     }
 
-    /// One expression for the whole list took more than 20 seconds for each of the first two.
+    /// One expression for the whole list doubled its time with each entry. The first list took it
+    /// about 8 seconds, so that it fails here; the others would not have ended.
     func testALongListIsReadAtOnce() {
+        let first = Date()
+        XCTAssertFalse(ProbeTarget.looksLikeHost(String(repeating: "1:2:3:4:5:6:7:8,", count: 20) + "@"))
+        guard Date().timeIntervalSince(first) < 2 else { return XCTFail("the time grows with each entry") }
         let lists = [
             String(repeating: " ,", count: 16) + "@", String(repeating: "1:2:3:4:5:6:7:8,", count: 24) + "@",
             String(repeating: "1:2:3:4:5:6:7:8,", count: 2000) + "@", String(repeating: " ", count: 5000) + "@",
