@@ -898,8 +898,10 @@ enum LaunchError: LocalizedError, Equatable {
                 address resolved here is asserted into ANTHROPIC_BASE_URL above every
                 settings file you write — so the whole session, and the API token, would
                 go there.
-                If '\(host)' is a machine you own and you intend that, set
-                OMLX_ALLOW_REMOTE=1.
+                If '\(host)' is a machine you own, forward a port of this machine to it
+                over SSH and use that address: the README says how, under "Using an oMLX on
+                another Mac you own". OMLX_ALLOW_REMOTE=1 permits the host itself, but then
+                the session and the token travel unencrypted.
                 """
         case .ambiguousAddress(let host):
             // Deliberately does NOT mention OMLX_ALLOW_REMOTE. The old message did, for this

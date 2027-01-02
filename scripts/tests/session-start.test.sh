@@ -77,5 +77,12 @@ download "another version is refused" "omlx-claude 9.9.8" no
 WANTED="" download "a program without a version is refused" "omlx-claude " no
 WANTED="" download "the newest release is installed when no version is asked for" "omlx-claude 9.9.8" yes
 
+# spectra-scenario: release-binary / The Mac has an older macOS / macOS 14
+printf '#!/bin/sh\necho 14.7\n' > "$WORK/net/sw_vers"; chmod +x "$WORK/net/sw_vers"
+download "nothing is installed on a macOS that is too old" "omlx-claude 9.9.9" no
+if grep -q "needs macOS 15, and this Mac has 14.7" "$WORK/err"; then PASSED=$((PASSED + 1)); else
+    FAILED=$((FAILED + 1)); echo "  FAIL — and the message says why: $(cat "$WORK/err")"; fi
+rm "$WORK/net/sw_vers"
+
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 12 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 14 ]

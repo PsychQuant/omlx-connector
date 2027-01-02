@@ -88,4 +88,12 @@ if ProcessInfo.processInfo.environment["OMLX_CONNECTOR_NO_BANNER"] == nil {
 }
 
 let server = await OmlxConnectorServer(client: client)
-try await server.run()
+do {
+    try await server.run()
+} catch {
+    // Input that cannot be read ends the server, for example one line over 16 MiB. An error that
+    // leaves this file would be a crash with a report.
+    FileHandle.standardError.write(
+        Data("\(MCPIdentity.name): stopped reading input: \(describeForDisplay(error))\n".utf8))
+    exit(1)
+}

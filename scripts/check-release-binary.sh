@@ -1,13 +1,13 @@
 #!/bin/bash
-# Check that a built binary does not need a library that macOS 14 or 15 lacks.
+# Check that a built binary does not need a library that macOS 15 lacks.
 #
 #   scripts/check-release-binary.sh dist/OmlxConnectorMCP
 #
-# A binary can say `minos 14.0` and still need a library that macOS 14 does not have. It
+# A binary can say `minos 15.0` and still need a library that macOS 15 does not have. It
 # then stops before it runs any code. The Mac that builds a release is newer and has the
 # library, so nothing there shows the problem.
 #
-# Not checked: a function that a newer macOS added to a library that macOS 14 has. Swift
+# Not checked: a function that a newer macOS added to a library that macOS 15 has. Swift
 # refuses to compile a call to one unless the code asks for the version first. C only warns.
 
 set -euo pipefail
@@ -15,24 +15,31 @@ set -euo pipefail
 BINARY=${1:?usage: check-release-binary.sh <binary>}
 [ -f "$BINARY" ] || { echo "✗ no such file: $BINARY" >&2; exit 1; }
 
-# Everything the binary may require: what v0.2.1 required, all of it part of macOS 14.
-# Before you add a library here, make sure that macOS 14 has it.
+# Everything the binary may require: what v0.2.1 required, and what swift-sdk 1.0.0 added (#46).
+# All of it is part of macOS 15: the `older macOS` workflow starts the binary there. Before you
+# add a library here, make sure that macOS 15 has it.
 REQUIRED_LIBRARIES="
 /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+/System/Library/Frameworks/Combine.framework/Versions/A/Combine
 /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 /System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit
 /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 /System/Library/Frameworks/Network.framework/Versions/A/Network
+/System/Library/Frameworks/Security.framework/Versions/A/Security
 /usr/lib/libSystem.B.dylib
 /usr/lib/libc++.1.dylib
 /usr/lib/libobjc.A.dylib
 /usr/lib/swift/libswiftCore.dylib
 /usr/lib/swift/libswiftDarwin.dylib
 /usr/lib/swift/libswiftDispatch.dylib
+/usr/lib/swift/libswiftObjectiveC.dylib
 /usr/lib/swift/libswiftRegexBuilder.dylib
+/usr/lib/swift/libswiftSynchronization.dylib
 /usr/lib/swift/libswiftSystem.dylib
 /usr/lib/swift/libswift_Concurrency.dylib
 /usr/lib/swift/libswift_StringProcessing.dylib
+/usr/lib/swift/libswift_errno.dylib
+/usr/lib/swift/libswift_stdio.dylib
 "
 # Any other search path is a folder of the Mac that built the binary.
 SEARCH_PATHS="
@@ -66,7 +73,7 @@ while IFS= read -r path; do
 done <<< "$(values LC_RPATH path)"
 
 # An optional library is not enough: one symbol that is still required stops the start too.
-# So start a copy that cannot find the libraries that macOS 14 does not have.
+# So start a copy that cannot find the libraries that macOS 15 does not have.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 COPY="$WORK/$(basename "$BINARY")"

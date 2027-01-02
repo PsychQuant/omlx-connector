@@ -50,7 +50,7 @@ final class OmlxConnectorServer {
 
     func run() async throws {
         try await server.start(transport: transport)
-        await server.waitUntilCompleted()
+        try await server.waitUntilFinished()
     }
 
     // MARK: - Tool definitions
@@ -251,28 +251,24 @@ final class OmlxConnectorServer {
     // MARK: - Handlers
 
     private func registerHandlers() async {
-        await server.withMethodHandler(ListTools.self) { [tools] _ in
+        await server.setHandler(for: ListTools.self) { [tools] _, _ in
             ListTools.Result(tools: tools)
         }
 
-        await server.withMethodHandler(CallTool.self) { [weak self] params in
+        await server.setHandler(for: CallTool.self) { [weak self] params, _ in
             guard let self else {
                 return CallTool.Result(
-                    content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)],
+                    content: [.text("Server unavailable")],
                     isError: true)
             }
             do {
                 let result = try await self.executeToolCall(
                     name: params.name, arguments: params.arguments ?? [:])
                 return CallTool.Result(
-                    content: [.text(text: result, annotations: nil, _meta: nil)])
+                    content: [.text(result)])
             } catch {
                 return CallTool.Result(
-                    content: [
-                        .text(
-                            text: "Error: \(describeForDisplay(error))", annotations: nil,
-                            _meta: nil)
-                    ],
+                    content: [.text("Error: \(describeForDisplay(error))")],
                     isError: true)
             }
         }
