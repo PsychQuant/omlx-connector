@@ -195,8 +195,8 @@ struct SessionFolder {
         for descriptor in 0...2 as ClosedRange<Int32> {
             posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", O_RDWR, 0)
         }
-        var arguments: [UnsafeMutablePointer<CChar>?] =
-            [LauncherIdentity.name, Self.waitOption, url.path].map { strdup($0) } + [nil]
+        let words: [String] = [LauncherIdentity.name, Self.waitOption, url.path]  // Swift 6.3 needs the type
+        var arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
         var home: [UnsafeMutablePointer<CChar>?] = [nil]  // No variables: one of them is the key.
         var child: pid_t = 0
         // When this fails, a later launch removes the folder.

@@ -78,7 +78,7 @@ reset
     "${CLEAN[@]}" OMLX_PORT="$PORT" OMLX_TOKEN=$KEY "$BINARY"
 check "it starts in manual mode" see "manual mode on"
 typed "/model sonnet"; check "/model changes the model" see "(Set|Kept) model"
-check "and writes to the user's own settings (#12 is open)" test "$(model)" = sonnet
+check "and writes to the user's own settings, as the README says (#12)" test "$(model)" = sonnet
 check "no command line has the key" test -z "$(ps -axww -o args= | grep "$KEY" | grep -vE "grep|env -i|fake-claude-server|tmux")"
 "${TMUX_ARGS[@]}" send-keys C-c; sleep 0.3; "${TMUX_ARGS[@]}" send-keys C-c
 check "the folder of the session is gone" settled
