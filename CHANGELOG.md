@@ -3,7 +3,7 @@
 Changes that users can notice, newest first. Versions up to 0.2.1 are described in the
 [GitHub releases](https://github.com/PsychQuant/omlx-connector/releases).
 
-## Unreleased
+## 0.4.2 (2027-01-02)
 
 ### Added
 
