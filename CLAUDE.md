@@ -100,11 +100,11 @@ otherwise the background service of Claude Code keeps ours for the sessions of o
 remove the folder when the first process ends: Claude Code reads the file again for a background
 session, and without it that session ends at once (measured).
 
-**`--settings` decides what Claude Code reads, not where it writes (#12, open).** Three ways around it
-were tried with 2.1.358. A `CLAUDE_CONFIG_DIR` of copies and links loses conversations of background
-sessions and makes Claude Code ask before it reads its own memory. In a macOS sandbox, `ps` and `sudo`
-do not run. `--setting-sources` without `user` drops `CLAUDE.md` and the skills, and `/model` still
-writes. Do not try these again without a new reason.
+**`--settings` decides what Claude Code reads, not where it writes (#12).** We leave it so. Three ways
+around it were tried with 2.1.358. A `CLAUDE_CONFIG_DIR` of copies and links loses conversations of
+background sessions and makes Claude Code ask before it reads its own memory. In a macOS sandbox, `ps`
+and `sudo` do not run. `--setting-sources` without `user` drops `CLAUDE.md` and the skills, and
+`/model` still writes. Do not try these again without a new reason.
 
 There is now a third category, added by #11: keys we set **on the operator's behalf** —
 defaults that are right because a local model is driving, which the operator can take back
