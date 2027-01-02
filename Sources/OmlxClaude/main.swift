@@ -125,7 +125,7 @@ if case .known(let token) = authToken {
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 }
 do {
-    let (_, response) = try await NoRedirects.session(for: baseURL).data(for: request)
+    let (_, response) = try await NoRedirects.session(for: baseURL).answer(to: request)
     guard let http = response as? HTTPURLResponse else {
         fail(LaunchError.serverUnreachable(url: probeURL))
     }
