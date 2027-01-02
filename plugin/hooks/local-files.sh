@@ -90,23 +90,31 @@ READERS='cat|zcat|bat|g?head|g?tail|less|more|nl|tac|rev|g?cut|sort|uniq|paste|j
 SEARCHES='((rg|ag)'"$END"'|git[[:space:]]+grep'"$END"'|([ef]?grep|ggrep)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[rR]|--(dereference-)?recursive))'
 SCRIPT='(python[0-9.]*|node|ruby|perl|osascript|Rscript|(ba|z|da)?sh)[[:space:]]+([^|;&]*[[:space:]])?(-[A-Za-z]*[ceE]|-|<<)'
 # Only options whose letters are all known: in `-tcpp` the c is a part of a value.
-NO_LINES='[[:space:]](-[rRnHhiIswEFPv]*[lLcq][rRnHhiIswEFPvlLcq]*|--files|--files-with(out)?-match(es)?|--count|--quiet)($|[[:space:]])'
-LIMIT='(--include|--exclude|--glob|-g)[=[:space:]]*([^[:space:]]+)'
+NO_LINES='[[:space:]](-[rRnHhiIswEFPv]*[lcq][rRnHhiIswEFPvlcq]*|--files|--files-with(out)?-match(es)?|--count|--quiet)($|[[:space:]])'
+LIMIT='(^|[[:space:]])(--include|--exclude|--glob|-g)[=[:space:]]*([^[:space:]]+)'
 
 # Writes each command of $1 on a line of its own. What stands in quotes is no separator, and the
-# quotes go away: my\ file, "my file" and my file are one name.
+# quotes go away: my\ file, "my file" and my file are one name. Comments go away too. When a quote
+# has no end, as in the text of a <<, every separator counts.
 commands() {
     /usr/bin/awk -v RS='\001' -v q="'" '{
+        out = quote = ""
         for (i = 1; i <= length($0); i++) {
             c = substr($0, i, 1)
-            if (c == "\\" && quote != q) { i++; c = substr($0, i, 1); if (c == "\n") c = " "; printf "%s", c }
-            else if (quote == "" && (c == q || c == "\"")) quote = c
+            if (c == "\\" && quote != q) { i++; c = substr($0, i, 1); out = out (c == "\n" ? " " : c) }
+            else if (quote == "" && c == "#" && (i == 1 || index(" \t\n;|&(", substr($0, i - 1, 1)))) {
+                while (i < length($0) && substr($0, i + 1, 1) != "\n") i++ }
+            else if (quote == "" && (c == q || c == "\"")) { quote = c; nested = 0 }
             else if (c == quote) quote = ""
-            else if (quote != "" && index(";|&<>\n", c)) printf " "
-            else if (index(";|&", c)) printf "\n"
-            else printf "%s", c
+            else if (quote != "" && index(";|&<>\n", c)) out = out (nested ? (index("<>", c) ? c : "\n") : " ")
+            else if (index(";|&", c)) out = out "\n"
+            else {
+                if (quote == "\"" && (c == "`" || (c == "$" && substr($0, i + 1, 1) == "("))) nested = 1
+                out = out c
+            }
         }
-        print ""
+        if (quote != "") { out = $0; gsub(/[;|&]/, "\n", out); gsub(/["\\]/, "", out); gsub(q, "", out) }
+        print out
     }' <<< "$1"
 }
 
@@ -117,8 +125,8 @@ command_shows() {
         [[ "$part" =~ $START($READERS)$END || "$part" == *"<"* ]] || continue
         rest=$part limits=""
         while [[ "$rest" =~ $LIMIT ]]; do
-            option=${BASH_REMATCH[2]}
-            [[ "${BASH_REMATCH[1]}" != --exclude ]] || option="!$option"
+            option=${BASH_REMATCH[3]}
+            [[ "${BASH_REMATCH[2]}" != --exclude ]] || option="!$option"
             limits+="$option"$'\n'
             rest=${rest/"${BASH_REMATCH[0]}"/}
         done

@@ -56,13 +56,15 @@ for command in "cd sub; cat ../talk.txt" "cat TALK.txt" "cat ta'lk'.txt" "head -
     "grep -rn secret ." "grep -rn secret" "rg secret" "rg secret -g '*.txt'" "grep -r --include='*.txt' s ." "git grep secret" 'x=$(cat talk.txt)' \
     "grep -rn -C 3 secret ." "rg -C 3 secret" "rg -tcpp secret" "grep -E 'a|b' talk.txt" "awk '{print; x}' talk.txt" "sed -n '1p;2p' talk.txt" \
     "grep -rl x $WORK/home; rg secret" "rg x -g '*.swift'; rg secret" "rg x -g '!talk.txt' -g '!new.txt' && rg secret" "rg s -g '*.{txt,md}'" \
-    "bash -c 'cd sub; cat ../talk.txt'" "jq '.a | .b' talk.txt"; do
+    "bash -c 'cd sub; cat ../talk.txt'" "jq '.a | .b' talk.txt" \
+    $'# let\'s look\ncat talk.txt' $'x=1  # don\'t\ncd sub; cat ../talk.txt' 'echo "$(cd sub && cat ../talk.txt)"' 'echo "`ls; cat talk.txt`"' \
+    "rg error-grid" "rg -L secret" $'cat > x <<E\nit\'s\nE\ncat talk.txt'; do
     expect asks "$command" PreToolUse Bash "$(run "$command")"
 done
 for command in "ls -l talk.txt && open talk.txt" "cat o*.txt" "ls -l talk.txt | head -1" "rm talk.txt; python3 build.py" "cat my-talk.txt" \
     "git commit -m 'cut talk.txt from the list'" "cat talk.txt.md" "grep -rl secret ." "grep -r --include='*.swift' s ." "rg x -g '!talk.txt' -g '!new.txt'" \
     "grep -rn x $WORK/home" "node build.js --outdir talk" "mv talk.txt talk.txt" \
-    "grep -rlE 's|t' ." "echo 'cat talk.txt'" "grep -E 'a|b' other.txt && ls talk.txt"; do
+    "grep -rlE 's|t' ." "echo 'cat talk.txt'" "ls # cat talk.txt" 'echo "a; cat talk.txt"'  "grep -E 'a|b' other.txt && ls talk.txt"; do
     expect nothing "$command" PreToolUse Bash "$(run "$command")"
 done
 for call in 'Grep {"pattern":"s","output_mode":"content"}' "Bash $(run "cat talk.txt sub/new.txt" | /usr/bin/jq -c .)"; do
@@ -100,4 +102,4 @@ if [ -z "$(find "$WORK/data" -type f -perm +077; find "$WORK/data/local-files" -
     FAILED=$((FAILED + 1)); echo "  FAIL — only the user can read the list"; fi
 
 echo "  $PASSED passed, $FAILED failed"
-[ "$FAILED" = 0 ] && [ "$PASSED" = 87 ]
+[ "$FAILED" = 0 ] && [ "$PASSED" = 96 ]
