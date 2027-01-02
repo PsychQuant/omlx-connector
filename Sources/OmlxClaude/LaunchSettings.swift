@@ -284,6 +284,39 @@ enum LaunchSettings {
     /// where oMLX starts handing tokens to Claude Code — so `omlx-claude -- --settings '{…}'`
     /// displaced the override with no refusal and no notice (round-7 A2, #11 FU-4).
     static func claudeCodeOptionTokens(forwarded arguments: [String]) -> [String] {
+        let claudeArgv = claudeCodeArguments(forwarded: arguments)
+        if let end = claudeArgv.firstIndex(of: "--") { return Array(claudeArgv[..<end]) }
+        return claudeArgv
+    }
+
+    /// The option before a `--` whose value that `--` can be. Claude Code then goes on reading
+    /// options, and a `--settings` after it counts (#61). Which of its options take a value
+    /// changes with its versions, so this does not decide it. `nil` when nothing hangs on it.
+    static func optionThatHidesSettings(forwarded arguments: [String]) -> String? {
+        let claudeArgv = claudeCodeArguments(forwarded: arguments)
+        guard let end = claudeArgv.firstIndex(of: "--"), end > 0 else { return nil }
+        let option = claudeArgv[end - 1]
+        guard option.hasPrefix("-"), !option.contains("="),
+            claudeArgv[(end + 1)...].contains(where: { $0 == "--settings" || $0.hasPrefix("--settings=") })
+        else { return nil }
+        return option
+    }
+
+    /// Whether one of `names` is given to this command: before the `--`, where the arguments of
+    /// Claude Code begin, and not as the value of an option of oMLX (#58).
+    static func asksFor(_ names: Set<String>, arguments: [String]) -> Bool {
+        var index = 0
+        while index < arguments.count, arguments[index] != "--" {
+            if names.contains(arguments[index]) { return true }
+            let (option, inlineValue) = ProbeTarget.matchOption(arguments[index])
+            let takesValue = option.map { !ProbeTarget.omlxFlagOptions.contains($0) } ?? false
+            index += takesValue && inlineValue == nil ? 2 : 1
+        }
+        return false
+    }
+
+    /// The whole argv of Claude Code, as `omlx launch` puts it together.
+    private static func claudeCodeArguments(forwarded arguments: [String]) -> [String] {
         var beforeSeparator: [String] = []
         var afterSeparator: [String] = []
         var index = 0
@@ -306,9 +339,7 @@ enum LaunchSettings {
             }
             index += 1
         }
-        let claudeArgv = beforeSeparator + afterSeparator
-        if let end = claudeArgv.firstIndex(of: "--") { return Array(claudeArgv[..<end]) }
-        return claudeArgv
+        return beforeSeparator + afterSeparator
     }
 
     /// Whether the forwarded arguments ask for auto mode outright.
@@ -489,14 +520,20 @@ enum LaunchSettings {
     }
 
     /// Judge a forwarded `--settings`. `baseURL` is the address this launch has checked, and
-    /// `managedAddress` the one that managed settings name, which wins over theirs.
+    /// `managedEnv` what managed settings set: each of its variables wins over theirs.
     /// `readFile` is injected so this stays testable without touching the filesystem.
     static func forwardedSettingsVerdict(
         arguments: [String],
         baseURL: String,
-        managedAddress: String? = nil,
+        managedEnv: [String: Any] = [:],
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) -> ForwardedSettingsVerdict {
+        if let option = optionThatHidesSettings(forwarded: arguments) {
+            return .refuseUnusable(reason: """
+                it stands after a -- that Claude Code can read as the value of \(displayValue(option)). \
+                Put it before that option
+                """)
+        }
         guard let value = forwardedSettingsValue(arguments: arguments) else { return .absent }
 
         // `--settings` takes either a literal JSON object or a path to one. Distinguish the
@@ -572,10 +609,10 @@ enum LaunchSettings {
                 """)
         }
 
-        address = managedAddress ?? address
+        address = managedEnv["ANTHROPIC_BASE_URL"] as? String ?? address
         let host = bareHost(ofURL: address)
         let missing = forwardedKeysRequired.filter {
-            proxyBypassKeys.contains($0) ? !bypassCovers(env[$0], host: host) : env[$0] == nil
+            proxyBypassKeys.contains($0) ? !bypassCovers(managedEnv[$0] ?? env[$0], host: host) : env[$0] == nil
         }
         guard missing.isEmpty else {
             let wanted = overrides(baseURL: address, authToken: .unknown, inheritedEnv: env)
@@ -594,8 +631,8 @@ enum LaunchSettings {
         return """
             a --settings you passed replaces this launch's own: Claude Code reads only the last \
             one and does not merge them. Unless yours sets them, these are lost: \
-            \(lost.joined(separator: ", ")), a key in OMLX_TOKEN, which oMLX does not \
-            read, and one in --api-key when your other settings name another. Value: \
+            \(lost.joined(separator: ", ")), and the key of this launch when your other \
+            settings name another. Value: \
             \(displayValue(value))
             """
     }
@@ -658,8 +695,8 @@ enum LaunchSettings {
         return payload
     }
 
-    /// The `--settings` JSON value. Claude Code accepts a literal JSON string here, so
-    /// nothing is written to disk and the user's own config is never touched.
+    /// The JSON for `--settings`. It decides what Claude Code reads in this session, and not where
+    /// it writes: `/model` and `/config` still change the user's own settings (#12).
     static func settingsJSON(
         baseURL: String,
         authToken: ProbeTarget.AuthToken,
@@ -880,6 +917,7 @@ enum LaunchError: LocalizedError, Equatable {
     case serverRequiresAuth(url: String)
     case credentialRejected(url: String)
     case omlxNotInstalled
+    case sessionFolderFailed(path: String, reason: String)
 
     var errorDescription: String? {
         switch self {
@@ -937,6 +975,11 @@ enum LaunchError: LocalizedError, Equatable {
                 would decide where the session goes, and this command cannot tell where that is.
                 It declines rather than launching unchecked. Ask whoever manages this Mac to
                 correct the value.
+                """
+        case .sessionFolderFailed(let path, let reason):
+            return """
+                could not prepare the folder for this session in \(path): \(reason). It keeps \
+                the API key off the command line. Make sure that you can write there.
                 """
         case .forwardedSettingsUnusable(let reason):
             return """

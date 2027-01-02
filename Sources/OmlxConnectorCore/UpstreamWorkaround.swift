@@ -157,6 +157,13 @@ public enum UpstreamWorkaround {
     /// set only between 100k and 1M, and `_scrubbed_env` also removes PYTHONNOUSERSITE.
     public static let lastVerifiedOmlxVersion = "0.8.10.dev2"
 
+    /// The Claude Code with which the rules for its settings were measured (#63). They are not
+    /// documented: which `--settings` counts, which value makes it skip a file, where it writes.
+    /// Only `scripts/tests/headed/claude-code.test.sh` reads this, and repeats the measurements.
+    /// The launcher does not compare it: Claude Code changes so often that the notice would be
+    /// there at every launch.
+    public static let lastVerifiedClaudeCodeVersion = "2.1.358"
+
     /// What the launcher should say about the installed oMLX, if anything.
     public enum Staleness: Equatable {
         /// Same as, or older than, the version this was verified against.

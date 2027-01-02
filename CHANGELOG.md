@@ -29,6 +29,8 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   only by the system. (#36)
 - When neither the call nor `OMLX_MODEL` names a model, OCR, speech and hidden models are no longer
   chosen, and a model that you marked in oMLX comes before others. (#50)
+- `omlx-claude` refuses a `--settings` after a `--` that Claude Code could read as the value of an
+  option, because it cannot tell whether that `--settings` counts. (#61)
 
 ### Fixed
 
@@ -51,6 +53,12 @@ Changes that users can notice, newest first. Versions up to 0.2.1 are described 
   (#53)
 - A damaged version file in `~/bin` no longer ends the updates of a program: the program is asked for
   its version instead. (#59)
+- `omlx-claude` no longer puts the API key on a command line, where every user of the Mac can read
+  it. With `--api-key` it is there because you put it there; use `OMLX_TOKEN`. (#8)
+- With the key in `OMLX_TOKEN` only, `omlx-claude` works without `--model`, and Claude Code knows
+  the context window of the model. (#64)
+- `-v`, `--version`, `-h` and `--help` after a `--` go to Claude Code. (#58)
+- Two safe combinations of managed settings and a `--settings` of your own are accepted. (#60)
 
 ## 0.4.2 (2027-01-02)
 

@@ -89,6 +89,22 @@ the address, the provider switches and the proxy exemption. Do not go back to re
 It also refuses anything next to `env` but a `$schema` that is text and what this launch writes
 itself: Claude Code 2.1.358 skips the whole file for one value of the wrong type there, and then
 the session goes where the user's settings say (measured).
+`scripts/tests/headed/claude-code.test.sh` repeats these measurements with the installed Claude Code
+(#63). Run it when Claude Code is newer than `UpstreamWorkaround.lastVerifiedClaudeCodeVersion`, and
+change that number only after it passes.
+
+**The key is in a file, not on a command line (#8).** `--settings` takes a path. That file is in
+`SessionFolder`, with the settings of oMLX that have the key from `OMLX_TOKEN`, because `omlx launch`
+takes a key from nowhere else (#64). A `claude` in the same folder sets the user's variables back:
+otherwise the background service of Claude Code keeps ours for the sessions of other launches. Do not
+remove the folder when the first process ends: Claude Code reads the file again for a background
+session, and without it that session ends at once (measured).
+
+**`--settings` decides what Claude Code reads, not where it writes (#12, open).** Three ways around it
+were tried with 2.1.358. A `CLAUDE_CONFIG_DIR` of copies and links loses conversations of background
+sessions and makes Claude Code ask before it reads its own memory. In a macOS sandbox, `ps` and `sudo`
+do not run. `--setting-sources` without `user` drops `CLAUDE.md` and the skills, and `/model` still
+writes. Do not try these again without a new reason.
 
 There is now a third category, added by #11: keys we set **on the operator's behalf** —
 defaults that are right because a local model is driving, which the operator can take back
@@ -436,7 +452,7 @@ run the three that need one, in this order:
 
 ```bash
 make ping           # the server answers and the MCP side sees its models
-make test-headed    # the interactive path, driven through a PTY
+make test-headed    # the interactive path, driven through a PTY; also with the installed Claude Code
 # then one real tool call by hand, without a client:
 .build/debug/OmlxConnectorMCP --call local_complete '{"prompt":"Say hi"}'
 # Over MCP the input has to stay open until the answer is there: the server ends with its input.

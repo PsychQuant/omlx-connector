@@ -140,6 +140,14 @@ enum LauncherIdentity {
         id never is — it will tell you so itself at startup. It is therefore NOT a
         fix for jundot/omlx#2716; see issue #6 in this repository.
 
+        YOUR SETTINGS
+        This command changes none of them. The session does, like every session of
+        Claude Code: /model and /config save your choice for later sessions too.
+        In the list of /model, `s` instead of Enter changes the model for this session
+        only. The files of this launch are in ~/Library/Caches/omlx-claude. They go away
+        after the session, or at a later launch when something still used them. A
+        background session uses them until `claude rm`.
+
         WHY THIS EXISTS RATHER THAN `omlx launch claude`
         `omlx launch claude` passes its configuration as environment variables, but
         Claude Code ranks a settings-file `env` block above inherited environment.
@@ -148,8 +156,8 @@ enum LauncherIdentity {
         overridden, and the failure reads as `401 Invalid bearer token` while the
         oMLX log shows nothing arrived (jundot/omlx#2715). This command re-asserts
         those keys through --settings, a CLI argument, which outranks user, project and
-        local settings and applies to this launch only. Your own config is never
-        modified. Managed/policy settings still outrank it; see above.
+        local settings and applies to this launch only. Managed/policy settings still
+        outrank it; see above.
         """
     }
 }

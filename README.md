@@ -73,13 +73,22 @@ What the layer adds:
   arrived ([jundot/omlx#2715](https://github.com/jundot/omlx/issues/2715)).
   `omlx-claude` re-asserts those keys through `--settings`, a CLI argument, which
   outranks the user, project and local settings files and applies to that launch only.
-  Your own config is never modified. **One scope still beats it:** managed (MDM/policy)
+  **One scope still beats it:** managed (MDM/policy)
   settings outrank command-line arguments, and cannot be overridden. Those files are read
   separately from every other scope: a policy `ANTHROPIC_BASE_URL` off this machine, a
   cloud provider switch turned on, a `no_proxy` without the server's address, a
   `policyHelper`, or a policy file that cannot be read the way Claude Code reads it makes the
   launch refuse. Of the other policy keys, those that change what this launch or oMLX sets are
   named at launch. The rest are not, including telemetry that exports the conversation.
+- **The key stays off the command line,** where every user of the Mac could read it. The settings of
+  the launch are in a file in `~/Library/Caches/omlx-claude`, for your account only. It goes away after
+  the session, or at a later launch when something still used it then. A background session uses it
+  until you delete that session (`claude rm`). This holds for `OMLX_TOKEN`; what you type after `--api-key` is
+  on the command line.
+- **Your own settings are still Claude Code's to change.** This command changes none of them, but
+  `/model` and `/config` in the session save your choice for your other sessions too
+  ([#12](https://github.com/PsychQuant/omlx-connector/issues/12)). In the list of `/model`, press `s`
+  instead of Enter to change the model for this session only.
 - **Auto mode off, because the premise changed.** Auto mode is Claude Code's built-in
   starting mode on Pro, Max and Team plans (Claude Code 2.1.228 and later; 2.1.233 on native
   Windows), and in it a classifier reviews each action instead of you — a trade calibrated
@@ -514,14 +523,12 @@ In the Claude Desktop bundle, enter the address and the key in the two fields of
    well:
 
    ```bash
-   omlx-claude --api-key "$OMLX_TOKEN" --host 127.0.0.1 --port 8000 --model <model on B>
+   omlx-claude --host 127.0.0.1 --port 8000 --model <model on B>
    ```
 
 `omlx-claude` needs the `omlx` command on A and on your `PATH`, but no server running there. The
 command comes with the oMLX app, in `~/.omlx/bin`, or with Homebrew. Some more about it:
 
-- Give it the key with `--api-key`. With `OMLX_TOKEN` alone, `omlx launch` cannot list the models
-  of B ([#64](https://github.com/PsychQuant/omlx-connector/issues/64)).
 - Name the port even when it is 8000. Otherwise the command takes the port from the oMLX settings
   of A, and the session may run on A.
 - Models for the Opus, Sonnet and Haiku tiers that are saved in the oMLX settings of A are used as

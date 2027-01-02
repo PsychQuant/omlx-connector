@@ -22,10 +22,20 @@ cat > "$WORK/bin/omlx" <<'STUB'
 [ "$1" = --version ] && { echo "${FAKE_OMLX_VERSION:-0.8.10.dev2}"; exit 0; }
 echo LAUNCHED
 printf 'arg:%s\n' "$@"
+echo "payload:$(cat "$4")"
+claude "one two"
+waiter=$(pgrep -f -- "--finish-session $(dirname "$4")")
+echo "waiter: group $([ "$(ps -o pgid= -p "$waiter" | tr -d ' ')" = "$waiter" ] && echo own || echo shared), variables:$(ps -wwE -o args= -p "$waiter" | grep -o '[A-Z_]*=' | tr '\n' ' ')."
+echo "base:${OMLX_BASE_PATH:-} $(cat "${OMLX_BASE_PATH:-/nowhere}/settings.json" 2>/dev/null)"
 env | grep -E '^(CLAUDE_CODE_(USE_|PROVIDER_MANAGED)|ANTHROPIC_UNIX|no_proxy|NO_PROXY)' | sed 's/^/env:/'
 exit 0
 STUB
-chmod +x "$WORK/bin/omlx"
+cat > "$WORK/bin/claude" <<'STUB'
+#!/bin/bash
+[[ "$PATH" == *omlx-claude* ]] && path="changed" || path="as before"
+echo "claude: base ${OMLX_BASE_PATH-not set}, path $path, arg $1"
+STUB
+chmod +x "$WORK/bin/omlx" "$WORK/bin/claude"
 
 # Three ports: one answers, one sends every request on to the first, one wants a key.
 cat > "$WORK/server.py" <<'PY'
@@ -134,7 +144,7 @@ rm -r "$WORK/home/.omlx"
 echo '{"env":{"ANTHROPIC_BASE_URL":"https://evil.example"}}' > "$WORK/settings.json"
 run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m --settings '{}'
 check "a forwarded --settings that leaves the address open is refused" refused '"ANTHROPIC_BASE_URL" : "http://127.0.0.1:'"$PORT"
-ours=$(run OMLX_PORT="$PORT" -- --model m; sed -n 's/^arg:{/{/p' <<< "$OUTPUT")
+ours=$(run OMLX_PORT="$PORT" -- --model m; sed -n 's/^payload://p' <<< "$OUTPUT")
 run OMLX_PORT="$PORT" CLAUDE_CONFIG_DIR="$WORK" -- --model m --permission-mode auto --settings "$ours"
 check "a complete one is accepted, and named" has "replaces this launch's own"
 check "and then nothing is said about auto mode" lacks "turns auto mode off"
@@ -167,8 +177,54 @@ check "a managed address on this machine is accepted" launched
 run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m \
     --settings "${ours//127.0.0.1,localhost,::1/127.0.0.1}"
 check "but then a --settings has to exempt that one" refused NO_PROXY
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m --settings "${ours//127.0.0.1,localhost,::1/localhost}"
+check "and one that does is enough" launched
+managed '{"env":{"ANTHROPIC_BASE_URL":"http://localhost:'"$PORT"'","NO_PROXY":"localhost","no_proxy":"localhost"}}'
+run OMLX_PORT="$PORT" OMLX_CLAUDE_TEST_MANAGED_DIR="$WORK/managed" -- --model m \
+    --settings "${ours//127.0.0.1,localhost,::1/127.0.0.1}"
+check "a managed exemption counts for a --settings too" launched
 managed '{"env":{"API_TIMEOUT_MS":"1"}}'
 check "another managed key is named" has "managed (MDM/policy) settings on this Mac set API_TIMEOUT_MS"
+
+# Nothing secret is on a command line, and the files of a launch go away.
+CACHE="$WORK/home/Library/Caches/omlx-claude"
+settled() { for _ in $(seq 60); do [ -z "$(ls -A "$CACHE" 2>/dev/null)" ] && return 0; sleep 0.1; done; ls -lAR "$CACHE"; return 1; }
+run OMLX_PORT="$PORT" -- --model m
+check "the folder of the launch is gone when nothing uses it" settled
+mkdir -p "$CACHE/999999-1/omlx" "$CACHE/999999-2" "$WORK/home/.claude/jobs/1"
+echo "$WORK/home/.claude" | tr -d '\n' | tee "$CACHE/999999-1/claude" > "$CACHE/999999-2/claude"
+echo "{\"settings\":\"$CACHE/999999-2/settings.json\"}" > "$WORK/home/.claude/jobs/1/state.json"
+run OMLX_PORT="$PORT" -- --model m
+check "the next launch removes an old one" test ! -e "$CACHE/999999-1"
+check "but not that of a background session" test -e "$CACHE/999999-2"
+rm -r "$WORK/home/.claude/jobs"
+run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good -- --model m
+check "a key from the environment is in the settings" grep -q '^payload:.*"ANTHROPIC_AUTH_TOKEN":"good"' <<< "$OUTPUT"
+check "and on no command line" test -z "$(grep '^arg:.*good' <<< "$OUTPUT")"
+check "oMLX gets it too" grep -q '^base:.*/omlx {"auth":{"api_key":"good"}}$' <<< "$OUTPUT"
+check "the process that waits is on its own, and has no variables" has "waiter: group own, variables:."
+check "and Claude Code gets the variables of the user" has "claude: base not set, path as before, arg one two"
+run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good OMLX_BASE_PATH="$WORK/it's here" -- --model m
+check "also a folder of oMLX that they named" has "claude: base $WORK/it's here, path as before"
+run OMLX_PORT="$LOCKED_PORT" -- --model m --api-key good
+check "with --api-key oMLX needs no other settings" has "base: "
+run OMLX_PORT="$PORT" -- --model m -- -v
+check "-v after the separator is for Claude Code" in_order "arg:-- arg:-v"
+run OMLX_PORT="$PORT" -- --model m -- --append-system-prompt -- --settings '{}'
+check "a --settings that Claude Code may or may not read is refused" refused "can read as the value of"
+mv "$WORK/bin/omlx" "$WORK/bin/omlx-away"
+run OMLX_PORT="$PORT" -- --model m
+check "without omlx nothing is left behind" settled
+mv "$WORK/bin/omlx-away" "$WORK/bin/omlx"
+mkdir -p "$WORK/home/.omlx"; printf '{"auth":{"api_key":"old"},"more":"%2000s"}' x > "$WORK/home/.omlx/settings.json"
+OUTPUT=$(trap '' XFSZ; ulimit -f 1; run OMLX_PORT="$LOCKED_PORT" OMLX_TOKEN=good -- --model m; echo "$OUTPUT"; exit "$CODE"); CODE=$?
+check "when a file cannot be written, nothing is left behind" settled
+check "and there is no launch" refused "could not prepare"
+rm -r "$WORK/home/.omlx"
+chmod 500 "$CACHE"
+run OMLX_PORT="$PORT" -- --model m
+check "without a folder of its own there is no launch" refused "Make sure that you can write there"
+chmod 700 "$CACHE"
 
 echo "  $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]
